@@ -1,16 +1,21 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  const apiKey = env.DEEPSEEK_API_KEY || ''
+
+  // 上游模型平台：默认同济大模型平台（校内免费，OpenAI 兼容，需校园 VPN）。
+  // 想换回 DeepSeek 官方，在 app/.env.local 里改 AGI_BASE_URL / AGI_API_KEY 即可。
+  const apiKey = env.AGI_API_KEY || env.DEEPSEEK_API_KEY || ''
+  const baseUrl = (env.AGI_BASE_URL || 'https://agi.tongji.edu.cn/v1').replace(/\/+$/, '')
 
   // 浏览器只请求 /api/deepseek/*，真正的 Key 由这个代理注入，
   // 所以前端打包产物里看不到 Key，也不会有跨域问题。
   const proxy = {
     '/api/deepseek': {
-      target: 'https://api.deepseek.com',
+      target: baseUrl,
       changeOrigin: true,
       secure: true,
       rewrite: (path: string) => path.replace(/^\/api\/deepseek/, ''),

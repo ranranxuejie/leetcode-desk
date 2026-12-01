@@ -4,6 +4,13 @@ import { Download, RotateCcw, Upload, X } from 'lucide-react'
 import { useData } from '../lib/data'
 import { clearKey, fetchKeyStatus, saveKey, testKey, type KeyStatus } from '../lib/ai-key'
 import { loadUiNumber, saveUiNumber } from '../lib/ui'
+import {
+  EDITOR_FONT_DEFAULT,
+  EDITOR_FONT_MAX,
+  EDITOR_FONT_MIN,
+  readEditorFont,
+  writeEditorFont,
+} from './CodeLab'
 import { useFocusTrap } from '../lib/focus'
 import { useProgress } from '../lib/progress'
 import { setThemeMode, useThemeState, type ThemeMode } from '../lib/theme'
@@ -33,7 +40,7 @@ const MOTION_OPTIONS: { value: MotionLevel; label: string; hint: string }[] = [
   {
     value: 'full',
     label: '完整',
-    hint: '指针聚光、倾斜卡片、磁吸按钮、自定义光标与拖尾',
+    hint: '页面转场、滚动揭示、数字滚动全部打开',
   },
   {
     value: 'calm',
@@ -56,6 +63,8 @@ export function SettingsModal({
 }) {
   const { data, setDailyGoal, setMotion, exportAll, importAll, resetAll } = useProgress()
   const [lastExport, setLastExport] = useState(() => loadUiNumber('lastExport', 0))
+  /** 编辑器字号：和代码台共用 lc.ui.editor.font，改完立刻生效（不需要重开题） */
+  const [editorFont, setEditorFont] = useState(readEditorFont)
   // AI Key：只存服务端，前端只拿到「有没有配 / 尾号」
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
   const [keyInput, setKeyInput] = useState('')
@@ -88,6 +97,14 @@ export function SettingsModal({
     setKeyInput('')
     void fetchKeyStatus().then(setKeyStatus)
   }, [open])
+
+  // 弹窗一直挂着（只是 open=false 时不渲染内容），所以这里常驻监听：
+  // 代码台里按 Ctrl+= / Ctrl+- 改了字号，打开设置时读到的就是最新值。
+  useEffect(() => {
+    const onFont = () => setEditorFont(readEditorFont())
+    window.addEventListener('lc:editor-font', onFont)
+    return () => window.removeEventListener('lc:editor-font', onFont)
+  }, [])
 
   if (!open) return null
 
@@ -199,6 +216,29 @@ export function SettingsModal({
             />
           </div>
 
+          <div className="modal__row">
+            <div>
+              <div className="modal__label">编辑器字号</div>
+              <div className="modal__hint">
+                代码区字号 {EDITOR_FONT_MIN}–{EDITOR_FONT_MAX}px，默认 {EDITOR_FONT_DEFAULT}px。
+                也可以用 <span className="kbd">Ctrl + =</span> / <span className="kbd">Ctrl + -</span>{' '}
+                调，<span className="kbd">Ctrl + 0</span> 复位。
+              </div>
+            </div>
+            <div className="modal__font">
+              <input
+                type="range"
+                min={EDITOR_FONT_MIN}
+                max={EDITOR_FONT_MAX}
+                step={1}
+                value={editorFont}
+                aria-label="编辑器字号"
+                onChange={(e) => setEditorFont(writeEditorFont(Number(e.target.value)))}
+              />
+              <span className="modal__font-value">{editorFont}px</span>
+            </div>
+          </div>
+
           <div>
             <div className="modal__label">颜色模式</div>
             <div className="modal__hint" style={{ marginBottom: 'var(--sp-2)' }}>
@@ -242,6 +282,12 @@ export function SettingsModal({
               「解析」里的 AI 现场读题、AI 判题要用到 Key。它只保存在这台电脑上，不会上传。
               没有 Key 也能刷题，只是这些功能不可用。
             </div>
+            {keyStatus?.baseUrl ? (
+              <div className="modal__hint" style={{ marginBottom: 'var(--sp-2)' }}>
+                当前平台：<code>{keyStatus.hostname}</code> · 模型 <code>{keyStatus.model}</code>
+                {keyStatus.hostname?.includes('tongji') ? '（校内平台，需要连校园网 / 校园 VPN）' : ''}
+              </div>
+            ) : null}
 
             {keyStatus?.managedByDevServer ? (
               <div className="modal__hint">

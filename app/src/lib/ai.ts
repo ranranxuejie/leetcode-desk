@@ -10,6 +10,12 @@
 import { useSyncExternalStore } from 'react'
 import type { Problem } from './types'
 
+/**
+ * 上游模型名：默认同济大模型平台的 DeepSeek（校内免费）。
+ * 想换平台就设 VITE_AGI_MODEL（或改 app/.env.local 的 AGI_MODEL）。
+ */
+const AI_MODEL = (import.meta.env.VITE_AGI_MODEL as string | undefined) || 'DeepSeek-V4.1-Flash'
+
 export type Verdict = 'pass' | 'fail' | 'unknown' | null
 
 export interface AiTurn {
@@ -161,6 +167,8 @@ function buildSystemPrompt(problem: Problem, run: RunSummary | null): string {
       `共 ${run.total} 个用例：通过 ${run.passed}，未通过 ${run.failed}`,
       run.detail,
       '注意：用例通过只代表样例对，不代表解法正确，你必须自己找反例。',
+      '注意：标着「[边界]」的用例是构建期按参数类型自动生成的，**可能超出题面约束**（例如给「接雨水」的高度数组塞负数、给 n 塞 0 或 2^31）。',
+      '      如果一条失败用例的输入本身违反了题面约束，**不得**把它当作判错依据；只能在【问题定位】里作为「如果题目允许这种输入」的提示。',
       '',
     )
   }
@@ -168,11 +176,13 @@ function buildSystemPrompt(problem: Problem, run: RunSummary | null): string {
     '## 判题要求',
     '1. 先在脑子里把代码跑一遍，再下结论。不要只看写法像不像。',
     '2. 判定必须落在三档之一：✅ 通过 / ❌ 有错误 / ⚠️ 无法确定。',
-    '3. 判"通过"要同时满足：逻辑正确、边界正确（空输入、单元素、重复元素、极值）、时间复杂度可接受。',
-    '4. 判"有错误"必须给出一个能让它出错的具体输入，并写出这段代码实际输出什么、正确答案是什么。',
+    '3. 判"通过"只看两件事：逻辑正确、在题面约束内的边界正确（空输入、单元素、重复元素、极值）。',
+    '   **复杂度不影响判定**：O(n²) 的正确解仍然是 ✅ 通过，复杂度只在【复杂度】段点评「本题最优是 O(?)」。',
+    '4. 判"有错误"必须给出一个**在题面约束内**、能让它出错的具体输入，并写出这段代码实际输出什么、正确答案是什么。',
     '5. 有语法错误就指出哪一行、错在哪。',
     '6. 【结论】必须和【判定】一致；两者冲突时以更保守的那个为准（宁可判不通过，也别放过真错误）。',
     '7. 拿不准的边界情况不要硬判通过 —— 判错的代价比多问一句大得多。',
+    '8. 不要编造算术：写「实际会发生什么」时，必须逐值算出结果，拿不准就写「需要你本地跑一下」。',
     '',
     '## 输出格式（严格照抄这七段标题，顺序不能变，不要加别的内容）',
     '【判定】✅ 通过 或 ❌ 有错误 或 ⚠️ 无法确定（后面跟一句话理由）',
@@ -252,11 +262,11 @@ async function streamChat(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'deepseek-chat',
+      model: AI_MODEL,
       messages,
       stream: true,
       temperature: 0.3,
-      max_tokens: 1800,
+      max_tokens: 4096,
     }),
     signal,
   })

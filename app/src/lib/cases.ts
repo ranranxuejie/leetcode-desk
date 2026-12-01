@@ -1,4 +1,4 @@
-﻿import type { Example, Problem, Signature, SignatureParam, TestCase } from './types'
+import type { Example, Problem, Signature, SignatureParam, TestCase } from './types'
 import { normalizeOutput } from './utils'
 import { isDeepOrderFree, isOrderFree, sameAnswerIgnoringOrder } from './answer-order'
 
@@ -1002,6 +1002,12 @@ export interface JudgeInput {
   kind?: 'example' | 'edge'
   /** 输入里含 ±2^31 极端哨兵值：报错也只算软提示（递归题会爆栈） */
   extreme?: boolean
+  /**
+   * 这条用例的输入越出了题面约束（如题面写 `2 <= nums.length`，用例却给空列表）。
+   * 用户可能手动点了「显示超出约束的用例」，此时它们报错也只是软提示，
+   * 不能算「你没写对」—— 输入本身就不合法。
+   */
+  outOfConstraint?: boolean
   /** 题号：用于「答案顺序不唯一」的白名单判定 */
   problemNo?: string
   /**
@@ -1193,7 +1199,9 @@ export function judgeCase(input: JudgeInput): CaseVerdict {
     }
     return { ok: false, reason: 'expected', soft: input.kind === 'edge' }
   }
-  if (error) return { ok: false, reason: 'error', soft: input.extreme === true }
+  if (error) {
+    return { ok: false, reason: 'error', soft: input.extreme === true || input.outOfConstraint === true }
+  }
   if (!matchesReturnType(input.repr, input.returnType)) return { ok: false, reason: 'type' }
   return { ok: null }
 }

@@ -74,15 +74,16 @@
 .btn--primary,
 .btn--accent {
   color: var(--accent-ink);
-  background: linear-gradient(180deg, var(--accent), var(--accent-deep));
+  /* 纯色，不做上下渐变、不发光：主操作靠「唯一一个实心琥珀」被看见，不靠光 */
+  background: var(--accent);
   border-color: var(--accent-deep);
   font-weight: var(--fw-medium);
-  box-shadow: var(--inset-top), var(--glow-accent);
+  box-shadow: var(--inset-top);
 }
 
 .btn--primary:hover:not(:disabled),
 .btn--accent:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--accent-soft), var(--accent));
+  background: var(--accent-hover);
   border-color: var(--accent);
   color: var(--accent-ink);
 }
@@ -258,22 +259,27 @@
   white-space: nowrap;
 }
 
+/* 难度徽章：原来是绿/琥珀/红的填色胶囊，一屏出现几十个就是彩色噪点。
+   改成不带底色的小字，颜色只在文字上，扫一眼仍然分得清。 */
 .badge--Easy {
   color: var(--success-text);
-  background: var(--success-wash);
-  border-color: var(--success-line);
+  background: none;
+  border-color: transparent;
+  padding: 0;
 }
 
 .badge--Medium {
   color: var(--accent-text-soft);
-  background: var(--accent-wash);
-  border-color: var(--accent-line);
+  background: none;
+  border-color: transparent;
+  padding: 0;
 }
 
 .badge--Hard {
   color: var(--danger-text);
-  background: var(--danger-wash);
-  border-color: var(--danger-line);
+  background: none;
+  border-color: transparent;
+  padding: 0;
 }
 
 .badge--solid {
@@ -411,17 +417,19 @@
   color: var(--text-1);
 }
 
+/* 卡片角上的次级入口：默认中性，hover 才用强调色。
+   一屏四张卡各带一个琥珀链接，强调色就不再是强调色。 */
 .card__link {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
   font-size: var(--fs-xs);
-  color: var(--accent-text);
+  color: var(--text-3);
   font-weight: var(--fw-medium);
 }
 
 .card__link:hover {
-  color: var(--accent-text-soft);
+  color: var(--accent-text);
 }
 
 .card__link svg {
@@ -794,7 +802,6 @@
 .palette__group {
   padding: var(--sp-2) var(--sp-2) var(--sp-1);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-wide);
   /* 分组名是中文，不做 uppercase */
   color: var(--text-3);
   font-weight: var(--fw-semibold);
@@ -1014,7 +1021,6 @@
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--fs-2xs);
   font-weight: var(--fw-semibold);
-  letter-spacing: var(--ls-wide);
   color: var(--text-3);
 }
 
@@ -1094,4 +1100,18 @@
    键盘焦点进到这一层时用底线变色补一个可见提示。 */
 .palette__input:focus-within {
   border-bottom-color: var(--accent-line);
+}
+
+/* unslop：分级徽章（P0-P3 / 基础 / 进阶 / 补充）也是填色胶囊，
+   一屏几十个就是彩色噪点。统一成不带底色的小字，字母本身就说明优先级。 */
+.badge[data-tier] {
+  padding: 0;
+  background: none;
+  border-color: transparent;
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+.badge[data-tier='P0'] {
+  color: var(--danger-text);
 }

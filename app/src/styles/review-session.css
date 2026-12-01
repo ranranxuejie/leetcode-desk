@@ -1,0 +1,176 @@
+/**
+ * 复习会话（/review 的队列模式）
+ * ---------------------------------------------------------------------------
+ * 来源：熟练者/回归者画像实测 —— 「开始复习」只跳到第一道题、没有进度、不能跳过、
+ * 通过后不知道下次什么时候再来。这个文件只负责队列视图与结束页。
+ *
+ * 只用 tokens.css 的语义令牌，浅色主题自动跟随；不写死任何色值/字号。
+ */
+
+.review-session__of {
+  font-family: var(--font-num);
+  font-size: var(--fs-lg);
+  color: var(--text-3);
+  letter-spacing: var(--ls-tight);
+}
+
+.review-session__bar {
+  height: 4px;
+  margin: 0 0 var(--sp-4);
+  background: var(--bg-surface-2);
+  border-radius: var(--r-pill);
+  overflow: hidden;
+}
+
+.review-session__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+  transition: width var(--t-base) var(--ease-out-quint);
+}
+
+.review-session__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5);
+}
+
+.review-session__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.review-session__title {
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  line-height: var(--lh-tight);
+  letter-spacing: var(--ls-tight);
+}
+
+.review-session__title a {
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.review-session__title a:hover {
+  color: var(--accent-text);
+}
+
+.review-session__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.review-session__note {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 2px solid var(--border-strong);
+  background: var(--bg-surface-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.review-session__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.review-session__hint {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-3);
+}
+
+/* 结束页 */
+.review-done {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--bg-surface);
+}
+
+.review-done__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-3);
+}
+
+.review-done__cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+}
+
+.review-done__num {
+  font-family: var(--font-num);
+  font-size: var(--fs-3xl);
+  line-height: 1;
+  color: var(--text-1);
+}
+
+.review-done__num.is-success {
+  color: var(--success-text);
+}
+
+.review-done__num.is-danger {
+  color: var(--danger-text);
+}
+
+.review-done__label {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: var(--lh-normal);
+}
+
+.review-done__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+@media (max-width: 720px) {
+  .review-session__actions .btn {
+    flex: 1 1 45%;
+  }
+}
+
+/* 会话未完成、用户回列表时的「继续复习」条 */
+.review-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-wash);
+  font-size: var(--fs-sm);
+}
+
+.review-resume__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+}

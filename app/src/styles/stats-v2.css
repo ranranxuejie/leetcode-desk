@@ -1,0 +1,275 @@
+/* ==========================================================================
+   统计页 v2 —— 只补「专题掌握度」表格、口径说明、空进度起点卡这三块。
+   --------------------------------------------------------------------------
+   规矩和 components.css / pages.css 一样：颜色 / 字号 / 圆角 / 阴影全部走
+   tokens.css 的语义令牌，不写死色值。列宽这类纯布局值才用 px。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 口径说明 */
+
+/* 卡片底部那句「通过率 = 通过次数 / 运行次数」：比普通 hint 更醒目一点，
+   因为它承担的是「数字怎么算出来的」这个解释责任 */
+.stats-caliber {
+  padding: 0 var(--sp-4) var(--sp-4);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-cjk);
+  color: var(--text-3);
+}
+
+.card__body + .stats-caliber {
+  padding-top: 0;
+}
+
+/* 「历史数据不一致」徽章：跟在通过率数字后面，和数字基线对齐 */
+.stats-flag {
+  margin: 0 var(--sp-1);
+  font-size: var(--fs-2xs);
+  color: var(--danger-text);
+  background: var(--danger-wash);
+  border-color: var(--danger-line);
+  vertical-align: middle;
+}
+
+/* 通过率后面那串「992/1184 次」：等宽、小一号、不抢数字的主次。
+   只在统计页生效 —— 这个文件是 Stats.tsx 引的，别让规则漏到别的页面去。 */
+.stats-page .stat-line__value .stat-line__hint {
+  margin-left: var(--sp-1);
+  font-family: var(--font-mono);
+}
+
+/* 通过率这一行的标签不能被右侧的徽章挤成竖排：「通过率」三个字必须横着读 */
+.stats-page .stat-line__label {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- 空进度起点卡 */
+
+.stats-starter {
+  margin-top: var(--sp-5);
+}
+
+.stats-starter .card__hint {
+  margin-bottom: var(--sp-3);
+}
+
+.starter-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+/* 一行一道题：序号 / 题号 / 标题 / 难度 / 分级，整行可点 */
+.starter-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  transition:
+    background var(--t-base) var(--ease),
+    border-color var(--t-base) var(--ease);
+}
+
+.starter-item:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-default);
+}
+
+.starter-item__rank {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sp-5);
+  height: var(--sp-5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: var(--r-pill);
+}
+
+.starter-item__no {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.starter-item__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-md);
+  color: var(--text-1);
+}
+
+.starter-item__tier {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+/* ---------------------------------------------------------------- 专题掌握度 */
+
+/* 卡片头：标题 + 两组 chip，窄屏自动换行 */
+.stats-topics__head {
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+}
+
+.topic-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.topic-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.topic-table {
+  overflow-x: auto;
+  margin-top: var(--sp-2);
+}
+
+/* 表头 + 每行共用同一套列宽，视觉上才对得齐 */
+.topic-head,
+.topic-row {
+  display: grid;
+  grid-template-columns:
+    minmax(96px, 1.15fr)
+    minmax(120px, 1.35fr)
+    68px
+    78px
+    48px
+    48px;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 520px;
+  padding: var(--sp-2) var(--sp-2);
+}
+
+.topic-head {
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* 数字列右对齐，个位数和四位数才能上下对得住 */
+.topic-head > span:not(:first-child):not(:nth-child(2)) {
+  justify-self: end;
+}
+
+.topic-row {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  transition:
+    background var(--t-base) var(--ease),
+    color var(--t-base) var(--ease);
+}
+
+.topic-row:last-child {
+  border-bottom: none;
+}
+
+.topic-row:hover {
+  background: var(--bg-surface-2);
+  color: var(--text-1);
+}
+
+.topic-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.topic-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+
+/* 掌握：进度条 + done/total */
+.topic-row__progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.topic-row__bar {
+  flex: 1;
+  min-width: 40px;
+  height: var(--sp-1);
+  background: var(--border-subtle);
+  border-radius: var(--r-pill);
+  overflow: hidden;
+}
+
+.topic-row__bar > span {
+  display: block;
+  height: 100%;
+  /* 12 行都涂成琥珀，强调色就失效了；掌握度用中性灰阶，数字本身已经可读 */
+  background: var(--text-3);
+  border-radius: var(--r-pill);
+  transition: width 0.5s var(--ease);
+}
+
+.topic-row__num {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 通过率 / 均用时 / 到期 / 错题 */
+.topic-row__value {
+  justify-self: end;
+  font-family: var(--font-data);
+  font-size: var(--fs-xs);
+  color: var(--text-1);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 没有数据的一格：不要冒充 0 */
+.topic-row__value--dim {
+  color: var(--text-4);
+}
+
+/* 有到期错题 / 有错题：只换颜色，不加粗（加粗会让整列跳） */
+.topic-row__value[data-alert='true'] {
+  color: var(--danger-text);
+}
+
+/* 这一行的通过率来自 passes 重复计数的旧存档：数字后带 *，颜色和错题列区分开 */
+.topic-row__value[data-flag='inconsistent'] {
+  color: var(--accent-text);
+}
+
+.topic-more {
+  margin-top: var(--sp-2);
+}
+
+/* 窄屏（1366 以下）：起点卡从三列变一列，专题表横向可滚 */
+@media (max-width: 1100px) {
+  .starter-list {
+    grid-template-columns: 1fr;
+  }
+}

@@ -287,27 +287,10 @@
 
 /* ---------------------------------------------------------------- 6. 流光（shimmer / sheen） */
 
-.streak-pill,
-.due-badge {
-  position: relative;
-  overflow: hidden;
-}
+/* 以前这里给「连续学习」胶囊和「首次复习」徽章挂了 5.2s 循环流光。
+   循环播放的装饰动效会让整个界面一直在动，去掉。 */
 
-.streak-pill::after,
-.due-badge::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    100deg,
-    transparent 18%,
-    var(--sheen) 44%,
-    transparent 66%
-  );
-  transform: translateX(-130%);
-  animation: mx-sheen 5.2s var(--ease-in-out-soft) 1.4s infinite;
-}
+/* 流光规则已整块移除（连同 mx-sheen 关键帧）：装饰性循环动效不是信息。 */
 
 /* ---------------------------------------------------------------- 7. 数字滚动（odometer） */
 
@@ -388,33 +371,7 @@
   /* 弹簧：按下稍微缩一点，松手弹回来 */
   transform: scale(0.97);
 }
-
-.btn__ripple {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(circle, var(--ripple-1), transparent 70%);
-  animation: mx-ripple 620ms var(--ease-out-quint) forwards;
-}
-
-.btn--primary .btn__ripple,
-.btn--accent .btn__ripple {
-  background: radial-gradient(circle, var(--ripple-2), transparent 70%);
-}
-
 /* 磁吸：鼠标靠近就被吸过来 */
-[data-magnetic] {
-  transition:
-    translate 320ms var(--ease-out-quint),
-    transform 140ms var(--ease-spring);
-}
-
-[data-magnetic]:hover {
-  transition:
-    translate 90ms linear,
-    transform 140ms var(--ease-spring);
-}
-
 /* ---------------------------------------------------------------- 9. 卡片：聚光灯 / 倾斜 / 悬停显现 */
 
 /* 光鼠标聚光灯：暗色卡片上一圈跟着指针走的柔光 */
@@ -422,22 +379,6 @@
 .stat::after,
 .doc-card::after,
 .review-card::after,
-.an__card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  background: radial-gradient(
-    280px circle at var(--mx) var(--my),
-    var(--accent-spot),
-    transparent 68%
-  );
-  transition: opacity var(--t-slow) var(--ease-out-quint);
-}
-
 .card:not(.continue-card):hover::after,
 .stat:hover::after,
 .doc-card:hover::after,
@@ -461,27 +402,7 @@
   transition: transform 420ms var(--ease-out-quint);
   will-change: transform;
 }
-
-[data-tilt]:hover {
-  transition: transform 90ms linear;
-}
-
 /* 倾斜时表面那层反光跟着走（不悬停时收掉，别把卡片自带的装饰环盖成一块灰） */
-[data-tilt]::after {
-  content: '';
-  opacity: 0;
-  background: radial-gradient(
-    360px circle at var(--mx) var(--my),
-    var(--wash-2),
-    transparent 62%
-  );
-  transition: opacity var(--t-slow) var(--ease-out-quint);
-}
-
-[data-tilt]:hover::after {
-  opacity: 1;
-}
-
 /* 悬停显现：底色从鼠标进入的方向铺开（用 scaleX 起点控制方向） */
 .fx-reveal {
   position: relative;
@@ -753,7 +674,7 @@
 
 /* 成功反馈：运行按钮变绿 + 弹一下，图标换成对勾 */
 .btn--run[data-outcome='pass'] {
-  background: linear-gradient(180deg, var(--success), var(--success-deep)) !important;
+  background: var(--success) !important;
   border-color: var(--success) !important;
   color: var(--success-ink) !important;
   animation: mx-pop 460ms var(--ease-spring) both;
@@ -775,9 +696,8 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--accent-sweep), transparent);
-  transform: translateX(-100%);
-  animation: mx-banner-sweep 1.7s var(--ease-in-out-soft) infinite;
+  background: none;
+  transform: none;
 }
 
 @keyframes mx-banner-sweep {
@@ -833,7 +753,7 @@
     var(--surface-2) 36%
   );
   background-size: 220% 100%;
-  animation: mx-scan 1.5s var(--ease-in-out-soft) infinite;
+  /* 骨架屏不再来回扫：静态灰块已经足够表达「正在加载」 */
 }
 
 .sk--text {
@@ -915,10 +835,8 @@
   left: 50%;
   bottom: 26px;
   transform: translateX(-50%);
-  font-size: 11.5px;
-  letter-spacing: 0.12em;
+  font-size: var(--fs-xs);
   color: var(--text-3);
-  text-transform: uppercase;
 }
 
 /* ---------------------------------------------------------------- 15. 轻提示（toast） */
@@ -933,7 +851,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 15px 11px;
+  padding: 12px 16px;
   animation: mx-toast-in 420ms var(--ease-spring-soft) both;
   transition:
     opacity 180ms var(--ease),
@@ -1077,23 +995,16 @@
 
 /* ---------------------------------------------------------------- 17. 滚动进度 / 视差 */
 
+/* 顶部那条 2px 琥珀滚动进度：桌面端滚动条本来就可见，它是纯装饰，去掉 */
 .scroll-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  pointer-events: none;
-  z-index: 6;
+  display: none;
 }
 
 .scroll-progress > span {
   display: block;
   height: 100%;
   width: calc(var(--scroll-pct, 0) * 100%);
-  background: linear-gradient(90deg, var(--accent-deep), var(--accent));
-  box-shadow: 0 0 10px var(--accent-glow);
-  transition: width 90ms linear;
+  background: var(--accent);
 }
 
 /* 视差：由 useScrollProgress 直接改 .hero__side 的 translate。
@@ -1299,7 +1210,6 @@ html[data-cursor-fx] select {
   height: 18px;
   border-radius: 0 3px 3px 0;
   background: var(--accent);
-  box-shadow: 0 0 12px var(--accent-glow-strong);
   pointer-events: none;
   transition:
     transform 420ms var(--ease-spring-soft),

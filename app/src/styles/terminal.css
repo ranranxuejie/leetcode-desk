@@ -75,7 +75,6 @@
 
 .term__varcount {
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-wide);
   color: var(--text-3);
 }
 

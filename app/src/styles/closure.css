@@ -1,0 +1,79 @@
+/**
+ * 收尾卡（题目页 · 代码台顶部）
+ * ---------------------------------------------------------------------------
+ * 来源：初学者画像实测 —— 抄完参考解、示例 3/3 + 边界 5/5 全过，右上角仍写「未开始」，
+ * 页面没有任何「你算不算会了」的收尾动作。这张卡把「刷过」接成「记录过」。
+ *
+ * 只用 tokens.css 的语义令牌；浅色主题自动跟随。
+ */
+
+.closure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--success-line);
+  border-radius: var(--r-md);
+  background: var(--success-wash);
+}
+
+.closure__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--text-2);
+}
+
+.closure__text strong {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--success-text);
+}
+
+.closure__text strong svg {
+  width: 14px;
+  height: 14px;
+}
+
+.closure__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1100px) {
+  .closure {
+    align-items: flex-start;
+  }
+}
+
+/* 复习会话条：从错题本「重做这道题」进来时，告诉用户在队列里的位置并提供回路 */
+.review-return {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0 var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  background: var(--accent-wash);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.review-return__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+}

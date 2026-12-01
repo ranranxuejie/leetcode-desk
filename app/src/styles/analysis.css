@@ -659,9 +659,8 @@
   display: inline-flex;
   align-items: center;
   height: 18px;
-  padding: 0 7px;
+  padding: 0 8px;
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-wide);
   color: var(--info-text);
   background: var(--info-wash);
   border: 1px solid var(--info-line);

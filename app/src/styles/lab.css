@@ -1280,3 +1280,49 @@
 .cm-editor .cm-content ::selection {
   background-color: var(--syn-selection) !important;
 }
+
+/* 「超出题面约束」的用例提示条：默认隐藏，给一个「仍然显示并运行」的出口。
+   来源：画像反馈「空列表这类输入会打断专注」，而题面其实写了 2 <= nums.length。 */
+.lab__edge-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--r-md);
+  background: var(--bg-surface-2);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--text-2);
+}
+
+.lab__edge-scope[data-on='true'] {
+  border-style: solid;
+  border-color: var(--info-line);
+  background: var(--info-wash);
+}
+
+.lab__edge-scope-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.lab__edge-scope-btn {
+  flex: none;
+  height: var(--h-sm);
+  padding: 0 var(--sp-2);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  color: var(--accent-text);
+  background: none;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: background var(--t-base) var(--ease-out-quint);
+}
+
+.lab__edge-scope-btn:hover {
+  background: var(--accent-wash);
+}

@@ -68,6 +68,7 @@ const SUITE = String.raw`
   const order = await import('/src/lib/answer-order.ts')
   const utils = await import('/src/lib/utils.ts')
   const filters = await import('/src/lib/filters.ts')
+  const constraints = await import('/src/lib/constraints.ts')
 
   const out = []
   const t = (name, fn) => {
@@ -187,6 +188,39 @@ const SUITE = String.raw`
   t('relativeDay 刚刚', () => utils.relativeDay(Date.now()) === '刚刚')
   t('relativeDay 空值 → 还没开始', () => utils.relativeDay(undefined) === '还没开始')
   t('relativeDay 昨天', () => utils.relativeDay(Date.now() - 86400000) === '昨天')
+
+  // ---- 题面约束解析（自动边界用例「做减法」）----
+  const html1 = '<ul><li><code>2 &lt;= nums.length &lt;= 10<sup>4</sup></code></li>' +
+    '<li><code>-10<sup>9</sup> &lt;= nums[i] &lt;= 10<sup>9</sup></code></li>' +
+    '<li><code>-10<sup>9</sup> &lt;= target &lt;= 10<sup>9</sup></code></li></ul>'
+  const params1 = [{ name: 'nums', type: 'integer[]' }, { name: 'target', type: 'integer' }]
+  const rules1 = constraints.parseConstraints(html1, params1)
+  t('约束解析：nums.length 2~10^4', () => {
+    const rule = rules1.find((r) => r.param === 'nums' && r.kind === 'len')
+    return Boolean(rule) && rule.min === 2 && rule.max === 10000
+  })
+  t('约束解析：nums[i] 与 target 的 ±10^9', () => {
+    const elem = rules1.find((r) => r.param === 'nums' && r.kind === 'elem')
+    const target = rules1.find((r) => r.param === 'target')
+    return elem?.min === -1e9 && elem?.max === 1e9 && target?.min === -1e9 && target?.max === 1e9
+  })
+  t('约束解析：空列表被判定越界', () =>
+    Boolean(constraints.outOfConstraintReason('Solution().twoSum(nums=[], target=0)', rules1)))
+  t('约束解析：合法输入不越界', () =>
+    constraints.outOfConstraintReason('Solution().twoSum(nums=[2,7], target=9)', rules1) === null)
+  t('约束解析：数组元素越界被判定', () =>
+    Boolean(constraints.outOfConstraintReason('Solution().twoSum(nums=[2,7], target=-2147483648)', rules1)))
+  // 42 的约束是 1 <= n <= 2 * 10^4（别名 + 乘法）：只认到 2 会把长度 5 的合法用例藏掉
+  const rules42 = constraints.parseConstraints(
+    '<li><code>n == height.length</code></li><li><code>1 &lt;= n &lt;= 2 * 10<sup>4</sup></code></li>',
+    [{ name: 'height', type: 'integer[]' }],
+  )
+  t('约束解析：2 * 10^4 与 n == height.length 别名', () => {
+    const rule = rules42.find((r) => r.param === 'height' && r.kind === 'len')
+    return Boolean(rule) && rule.min === 1 && rule.max === 20000
+  })
+  t('约束解析：认不出约束时返回空（不启用过滤）', () =>
+    constraints.parseConstraints('<p>给你一个数组，返回答案。</p>', params1).length === 0)
 
   return JSON.stringify(out)
 })()

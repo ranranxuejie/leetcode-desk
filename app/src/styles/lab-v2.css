@@ -1,0 +1,279 @@
+/* ==========================================================================
+   代码台 · 第二轮改动（编辑器字号 / 自造用例 / 方法名不符提示）
+   --------------------------------------------------------------------------
+   和 lab.css 同一套 code 材质：颜色一律取 tokens.css 的语义令牌，
+   字号一律走 --fs-* 阶梯（编辑器正文除外，它是用户可调的 --lab-code-fs）。
+   这里只放「新增元素」的样式，不改 lab.css 里已有规则 —— 那两个文件都很大，
+   混在一起改容易把旧布局一起带崩。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 自造用例 */
+
+/* 来源徽标：自造用例用信息色，和边界用例的琥珀区分开 */
+.case__tag--mine {
+  color: var(--info-text);
+  background: var(--info-wash);
+  border-color: var(--info-line);
+}
+
+/* 用例名：一行标题，平时像正文，聚焦时才显形（别和「调用 / 期望」两个输入框抢注意力） */
+.case__name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+
+.case__name {
+  flex: 1;
+  min-width: 0;
+  height: var(--sp-5);
+  padding: 0 var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  background: transparent;
+  border: 1px dashed transparent;
+  border-radius: var(--r-xs);
+  outline: none;
+  transition:
+    border-color 0.14s var(--ease),
+    background 0.14s var(--ease);
+}
+
+.case__name::placeholder {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+
+.case__name:hover {
+  border-color: var(--border-code);
+}
+
+.case__name:focus {
+  background: var(--bg-code);
+  border-color: var(--accent-line);
+  border-style: solid;
+  box-shadow: var(--ring-accent);
+}
+
+/* ---------------------------------------------------------------- 自造用例分组 */
+
+.lab__mine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.lab__mine-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  border-top: 1px dashed var(--border-code);
+  padding-top: var(--sp-2);
+}
+
+.lab__mine-title {
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+}
+
+.lab__mine-verdict {
+  font-family: var(--font-mono);
+  color: var(--text-3);
+}
+
+.lab__mine-verdict[data-tone='fail'] {
+  color: var(--danger-text);
+}
+
+.lab__mine-hint {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+/* ---------------------------------------------------------------- 用例区顶部汇总 */
+
+/* 运行后不再自动切控制台，这份汇总是用户第一眼要读的东西：
+   允许换行、不省略 —— 失败条数被省略号截掉就等于没写。 */
+.lab__verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  background: var(--bg-code-2);
+  border: 1px solid var(--border-code);
+  border-radius: var(--r-sm);
+}
+
+.lab__verdict-part {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.lab__verdict-part strong {
+  font-weight: var(--fw-medium);
+  color: var(--text-3);
+}
+
+.lab__verdict-part[data-tone='pass'] strong {
+  color: var(--success-text);
+}
+
+.lab__verdict-part[data-tone='fail'] strong {
+  color: var(--danger-text);
+}
+
+.lab__verdict-part[data-tone='soft'] strong {
+  color: var(--accent-text-soft);
+}
+
+/* ---------------------------------------------------------------- 方法名可能已变 */
+
+/* 卡片内提示：琥珀（--accent 系）而不是红色 —— 还没跑，只是「可能」不对 */
+.case__warn {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: var(--sp-1);
+  /* 对齐上面的输入框：序号 16 + 来源标签 32 + 标签 32 + 3 个间距 24 */
+  padding: var(--sp-1) var(--sp-2);
+  margin-left: calc(var(--sp-4) + var(--sp-7) * 2 + var(--sp-2) * 3);
+  font-size: var(--fs-2xs);
+  color: var(--accent-text-soft);
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-xs);
+}
+
+.case__warn svg {
+  width: var(--sp-3);
+  height: var(--sp-3);
+  flex: none;
+}
+
+.case__warn code {
+  font-family: var(--font-mono);
+  color: var(--text-1);
+  background: var(--bg-code);
+  border-radius: var(--r-xs);
+  padding: 0 var(--sp-1);
+}
+
+.case__warn .btn {
+  margin-left: auto;
+  height: var(--sp-5);
+  font-size: var(--fs-2xs);
+  padding: 0 var(--sp-2);
+}
+
+/* 用例区顶部的汇总提示：和单卡片同色系，位置更显眼 */
+.lab__warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--accent-text-soft);
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+}
+
+.lab__warn svg {
+  width: var(--sp-3);
+  height: var(--sp-3);
+  flex: none;
+  margin-top: 2px;
+}
+
+.lab__warn code {
+  font-family: var(--font-mono);
+  color: var(--text-1);
+  background: var(--bg-code);
+  border-radius: var(--r-xs);
+  padding: 0 var(--sp-1);
+}
+
+/* ---------------------------------------------------------------- 控制台里的名字 */
+
+.console__tag--mine {
+  color: var(--info-text);
+  background: var(--info-wash);
+  border-color: var(--info-line);
+}
+
+.console__name {
+  margin-left: var(--sp-1);
+  font-size: var(--fs-2xs);
+  color: var(--text-2);
+}
+
+/* ---------------------------------------------------------------- 字号读数 */
+
+.lab__hint-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.lab__fs {
+  height: var(--sp-4);
+  padding: 0 var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+  transition:
+    color 0.14s var(--ease),
+    border-color 0.14s var(--ease),
+    background 0.14s var(--ease);
+}
+
+.lab__fs:hover {
+  color: var(--text-1);
+  background: var(--bg-code-3);
+  border-color: var(--border-code);
+}
+
+/* ---------------------------------------------------------------- 设置里的字号滑杆 */
+
+/* 设置弹窗的「编辑器字号」一行：滑杆 + 当前值。
+   滑杆只上 accent-color，不自己画轨道 / 滑块 —— 深色浅色两套主题都靠浏览器原生控件，
+   免得再维护一份 --accent 的阴影色。 */
+.modal__font {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.modal__font input[type='range'] {
+  width: 132px;
+  height: var(--sp-5);
+  accent-color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.modal__font-value {
+  min-width: var(--sp-7);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+  text-align: right;
+}

@@ -45,6 +45,12 @@ function writeCache(cache: Cache): void {
   }
 }
 
+/**
+ * 上游模型名：默认同济大模型平台的 DeepSeek（校内免费）。
+ * 想换平台就设 VITE_AGI_MODEL（或改 app/.env.local 的 AGI_MODEL）。
+ */
+const AI_MODEL = (import.meta.env.VITE_AGI_MODEL as string | undefined) || 'DeepSeek-V4.1-Flash'
+
 export function readCachedAnalysis(no: string): string {
   if (!no) return ''
   return readCache()[no] ?? ''
@@ -253,11 +259,11 @@ async function streamChat(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'deepseek-chat',
+      model: AI_MODEL,
       messages,
       stream: true,
       temperature: 0.4,
-      max_tokens: 2400,
+      max_tokens: 4096,
     }),
     signal,
   })

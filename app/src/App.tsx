@@ -9,8 +9,6 @@ import {
   MotionProvider,
   PointerFx,
   isViewTransitionActive,
-  useRipple,
-  useScrollProgress,
 } from './lib/motion'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
@@ -36,9 +34,6 @@ function Shell() {
   // 侧边栏收起成图标条：个人偏好，存在 lc.ui.*，不影响学习进度
   const [sidebarIcon, setSidebarIcon] = useState(() => loadUiFlag('sidebar.icon'))
 
-  // 点击涟漪（全局一处监听）+ 滚动进度/视差变量
-  useRipple()
-  useScrollProgress()
 
   // 颜色模式：首屏已由 index.html 的内联脚本设好（防闪），这里只按偏好再确认一次，
   // 顺便挂上「跟随系统」的监听。切换走 lib/theme.ts，别的地方不要直接写 data-theme。
@@ -124,6 +119,7 @@ function Shell() {
       <div className="workspace">
         <Topbar
           onOpenPalette={() => setPaletteOpen(true)}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
           sidebarIcon={sidebarIcon}
           onToggleSidebar={() => setSidebarIcon((value) => !value)}
         />

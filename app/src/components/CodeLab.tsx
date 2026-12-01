@@ -7,8 +7,8 @@ import {
   useRef,
   useState,
 } from 'react'
-import CodeMirror from '@uiw/react-codemirror'
-import type { ReactCodeMirrorRef } from '@uiw/react-codemirror'
+import CodeMirror, { EditorState } from '@uiw/react-codemirror'
+import type { BasicSetupOptions, ReactCodeMirrorRef } from '@uiw/react-codemirror'
 import { python } from '@codemirror/lang-python'
 import { EditorView } from '@codemirror/view'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -26,6 +26,7 @@ import {
   RotateCcw,
   SquareTerminal,
   Trash2,
+  TriangleExclamationPoint,
   Wand2,
   X,
 } from 'lucide-react'
@@ -62,17 +63,115 @@ import {
 import { nodeKinds, nodePrelude, wrapNodeCall } from '../lib/nodes'
 import { AiReview } from './AiReview'
 import { Splitter } from './Splitter'
-import { loadUiNumber, saveUiNumber } from '../lib/ui'
+import { loadUiFlag, loadUiNumber, saveUiFlag, saveUiNumber } from '../lib/ui'
+import { outOfConstraintReason, parseConstraints } from '../lib/constraints'
 import { useThemeState } from '../lib/theme'
 import { MOD_KEY } from '../lib/platform'
 import type { CSSProperties } from 'react'
 import { Terminal, TracePanel } from './Terminal'
 import type { TerminalHandle } from './Terminal'
 import { useAiSession } from '../lib/ai'
+import '../styles/lab-v2.css'
 
 export interface CodeLabHandle {
   loadCase: (call: string, expected: string) => void
   loadCode: (code: string) => void
+  /** 等价于点「运行」：running 时安全重入（内部有 runningRef 守卫），不抛异常 */
+  run: () => void
+  /** 把焦点送回编辑器（进题自动聚焦、外部「去写代码」按钮都用它） */
+  focusEditor: () => void
+  /** 清掉上一轮的运行结果（「默写一遍」清回模板时用，别让旧的全绿留在屏幕上） */
+  resetRun: () => void
+}
+
+/* ==========================================================================
+   编辑器字号 · 个人偏好（12–20px）
+   --------------------------------------------------------------------------
+   存在 lc.ui.editor.font（和进度分开，导出进度不带界面设置）。
+   设置弹窗与代码台是两个组件，同一标签页里 storage 事件不会触发，
+   所以写字号时用 CustomEvent 广播一次，另一个组件立刻跟上，不需要刷新。
+   ========================================================================== */
+
+export const EDITOR_FONT_KEY = 'editor.font'
+export const EDITOR_FONT_DEFAULT = 13
+export const EDITOR_FONT_MIN = 12
+export const EDITOR_FONT_MAX = 20
+const EDITOR_FONT_EVENT = 'lc:editor-font'
+
+/** 字号夹到 12–20（存档损坏 / 手改 localStorage 也不让编辑器变成 2px 或 90px） */
+export function clampEditorFont(value: number): number {
+  if (!Number.isFinite(value)) return EDITOR_FONT_DEFAULT
+  return Math.min(EDITOR_FONT_MAX, Math.max(EDITOR_FONT_MIN, Math.round(value)))
+}
+
+export function readEditorFont(): number {
+  return clampEditorFont(loadUiNumber(EDITOR_FONT_KEY, EDITOR_FONT_DEFAULT))
+}
+
+/** 写字号并广播；返回夹过范围之后实际生效的值 */
+export function writeEditorFont(value: number): number {
+  const next = clampEditorFont(value)
+  saveUiNumber(EDITOR_FONT_KEY, next)
+  window.dispatchEvent(new CustomEvent<number>(EDITOR_FONT_EVENT, { detail: next }))
+  return next
+}
+
+/* ==========================================================================
+   存档用例的「方法名可能已变」识别
+   --------------------------------------------------------------------------
+   旧存档里的调用表达式是写死的字符串：题面签名从 solve 改成 trap 之后，
+   存档那条 `Solution().solve([])` 首跑必然 AttributeError。
+   这里只做「名字对不上」的提示，绝不自动改用户的调用 —— 改不改由用户点按钮决定。
+   ========================================================================== */
+
+/** 这些名字不是解题方法（内建函数 / 构造兜底 / 节点工具），别误报 */
+const NON_METHOD_CALLS = new Set([
+  'print',
+  'len',
+  'range',
+  'int',
+  'str',
+  'list',
+  'dict',
+  'set',
+  'tuple',
+  'bool',
+  'float',
+  'sorted',
+  'sum',
+  'min',
+  'max',
+  'abs',
+  'enumerate',
+  'zip',
+  'map',
+  'filter',
+  'Solution',
+])
+
+/**
+ * 从调用表达式里取出被调用的方法名 / 类名：
+ *   `Solution().trap([1,2])` → `trap`
+ *   `LRUCache(2)`            → `LRUCache`
+ *   取不出来（空串、`_build_list(...)` 这类工具）→ null
+ */
+function calledMethodName(call: string): string | null {
+  const text = (call ?? '').trim()
+  if (!text) return null
+  const method = /^Solution\s*\(\s*\)\s*\.\s*([A-Za-z_]\w*)/.exec(text)
+  if (method) return method[1]
+  const head = /^([A-Za-z_]\w*)\s*\(/.exec(text)
+  return head ? head[1] : null
+}
+
+/** 从 Python 的 `'Solution' object has no attribute 'solve'` 里取缺失的属性名 */
+function missingAttribute(text: string): string | null {
+  const match = /has no attribute '([A-Za-z_]\w*)'/.exec(text ?? '')
+  return match ? match[1] : null
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /* ==========================================================================
@@ -104,7 +203,9 @@ const labTheme = (dark: boolean) =>
       color: 'var(--text-1)',
       backgroundColor: 'var(--bg-code)',
       fontFamily: 'var(--font-mono)',
-      fontSize: 'var(--fs-code)',
+      // 基准是 --fs-code（13px）；用户在设置里改过字号时，.lab 上的
+      // --lab-code-fs 会以 inline style 覆盖它，这里不用重新配置 Compartment。
+      fontSize: 'var(--lab-code-fs, var(--fs-code))',
     },
     '&.cm-focused': { outline: 'none' },
     '.cm-scroller': {
@@ -252,6 +353,32 @@ const labHighlight = HighlightStyle.define([
 /** 静态部分（语法高亮不随主题变，颜色都走 var(--syn-*)） */
 const labStaticTheme = [syntaxHighlighting(labHighlight)]
 
+/**
+ * 搜索 / 跳行面板的中文文案。
+ * @codemirror/search 自带的短语是英文（Find / next / replace all），
+ * 在全中文界面里突然冒出一块英文很扎眼；用 EditorState.phrases 覆盖即可，
+ * 不需要引第三方本地化包。
+ */
+const labPhrases = EditorState.phrases.of({
+  Find: '查找',
+  Replace: '替换',
+  next: '下一个',
+  previous: '上一个',
+  all: '全部',
+  'match case': '区分大小写',
+  'by word': '全词匹配',
+  regexp: '正则',
+  replace: '替换',
+  'replace all': '全部替换',
+  close: '关闭',
+  'current match': '当前匹配',
+  'replaced $ matches': '已替换 $ 处',
+  'replaced match on line $': '已替换第 $ 行的匹配',
+  'on line': '在第',
+  'Go to line': '跳到行',
+  go: '跳转',
+})
+
 type LabTab = 'cases' | 'console' | 'terminal' | 'ai'
 
 let entrySeq = 0
@@ -275,6 +402,42 @@ export const CodeLab = forwardRef<
   // 编辑器要知道当前是深色还是浅色：CodeMirror 的基线主题（选区底色等）跟着它走
   const { resolved: resolvedTheme } = useThemeState()
   const editorTheme = useMemo(() => labTheme(resolvedTheme === 'dark'), [resolvedTheme])
+
+  /**
+   * 编辑器扩展必须是**稳定引用**。
+   * @uiw/react-codemirror 在 `extensions` / `basicSetup` / `onChange` 的引用变化时会
+   * dispatch `StateEffect.reconfigure`，而 ProblemDetail 每秒重渲染一次（计时器）——
+   * 以前这三个都是行内字面量，等于每秒把编辑器重新配置一遍：Ctrl+F 打开的搜索面板
+   * 一秒内就被清掉、补全弹层也被关掉。memo 住之后重新配置只在主题变化时发生。
+   */
+  const editorExtensions = useMemo(
+    () => [
+      python(),
+      editorTheme,
+      labPhrases,
+      ...labStaticTheme,
+      // 1366×768 笔记本上代码区只有 ~480px，`def twoSum(self, nums: List[int], target: int) -> List[int]:`
+      // 会被横向截断（初学者/专家画像都实测到，必须横向滚动才看得全函数签名）。
+      // 自动换行比截断好：LeetCode 的解法行本来就短，长注释折行也不影响阅读。
+      EditorView.lineWrapping,
+    ],
+    [editorTheme],
+  )
+  const editorBasicSetup = useMemo<BasicSetupOptions>(
+    () => ({
+      foldGutter: false,
+      highlightActiveLine: true,
+      autocompletion: true,
+      bracketMatching: true,
+      closeBrackets: true,
+      indentOnInput: true,
+      // Python 缩进是 4 空格（basicSetup 默认 2）：这一项等价于 indentUnit.of('    ')，
+      // 回车 / 自动缩进 / Tab 全都跟着它走（专家画像 F6）。
+      tabSize: 4,
+    }),
+    [],
+  )
+  const handleEditorChange = useCallback((value: string) => setCode(value), [])
   const { byDoc } = useData()
   const state = progress.stateOf(problem.no)
 
@@ -336,15 +499,44 @@ export const CodeLab = forwardRef<
     })
   }, [problem, signature, isDesign, defaultCall])
 
-  /** 数据侧生成的边界用例：每次挂载都从题面分片重建，不写进存档 */
-  const dataEdgeCases = useMemo(() => buildEdgeCases(problem), [problem])
+  /**
+   * 数据侧生成的边界用例：每次挂载都从题面分片重建，不写进存档。
+   *
+   * 再用题面「提示」里的约束过一遍：`2 <= nums.length <= 10^4` 的题不该塞空列表。
+   * 越界的收进 `edgeOutOfScope`，默认**不跑**（画像原话：输入空列表会打断专注），
+   * 想看的人可以在边界折叠条里点开。解析不出约束时 rules 为空，行为与以前完全一致。
+   */
+  const constraintRules = useMemo(
+    () => parseConstraints(problem.statementHtml ?? '', problem.paramTypes ?? []),
+    [problem.statementHtml, problem.paramTypes],
+  )
+  const { edgeInScope, edgeOutOfScope } = useMemo(() => {
+    const all = buildEdgeCases(problem)
+    if (!constraintRules.length) return { edgeInScope: all, edgeOutOfScope: [] as TestCase[] }
+    const inScope: TestCase[] = []
+    const outOfScope: TestCase[] = []
+    for (const item of all) {
+      const why = outOfConstraintReason(item.call, constraintRules)
+      if (why) outOfScope.push({ ...item, outOfConstraint: true, outOfConstraintWhy: why })
+      else inScope.push(item)
+    }
+    return { edgeInScope: inScope, edgeOutOfScope: outOfScope }
+  }, [problem, constraintRules])
+  /** 是否把「超出题面约束」的用例也放进用例列表（默认不放，按题记住） */
+  const [includeOutOfScope, setIncludeOutOfScope] = useState(
+    () => loadUiFlag(`lab.edge.outOfScope.${problem.no}`),
+  )
+  const visibleDataEdgeCases = useMemo(
+    () => (includeOutOfScope ? [...edgeInScope, ...edgeOutOfScope] : edgeInScope),
+    [includeOutOfScope, edgeInScope, edgeOutOfScope],
+  )
 
   const [code, setCode] = useState(() => state.code || starter)
   const [cases, setCases] = useState<TestCase[]>(() => {
     // 旧版本/手工导入的进度可能没有 cases 字段，兜底成空数组，别让整页白屏
     const saved = state.cases ?? []
     const base = saved.length ? saved : buildCases()
-    return mergeEdgeCases(base, dataEdgeCases)
+    return mergeEdgeCases(base, visibleDataEdgeCases)
   })
   const [results, setResults] = useState<Record<string, CaseResult>>({})
   /** 运行结果反馈：pass 成功形变 / fail 抖两下 */
@@ -360,6 +552,13 @@ export const CodeLab = forwardRef<
   const [consoleEdgeOpen, setConsoleEdgeOpen] = useState(false)
   const [tab, setTab] = useState<LabTab>('cases')
   const [running, setRunning] = useState(false)
+  /**
+   * 首次运行要下载 Pyodide（约 10MB，5–13 秒）：从点下「运行」到运行时真正就绪这段，
+   * 按钮和状态徽章必须立刻变成「加载中」，否则用户以为按钮坏了会再点一次（初学者画像 F8）。
+   */
+  const [booting, setBooting] = useState(false)
+  /** 编辑器字号（12–20px，Ctrl+= / Ctrl+- / Ctrl+0 与设置弹窗共用一份偏好） */
+  const [fontSize, setFontSize] = useState(readEditorFont)
 
   // 编辑器 / 用例区上下分栏（拖动或双击复位）
   const rootRef = useRef<HTMLDivElement>(null)
@@ -396,8 +595,6 @@ export const CodeLab = forwardRef<
   const terminalRef = useRef<TerminalHandle>(null)
   /** 模板态提示后把焦点送回编辑器（CodeMirror 的实例挂在 ref.view 上） */
   const editorRef = useRef<ReactCodeMirrorRef>(null)
-  const tabRef = useRef<LabTab>(tab)
-  tabRef.current = tab
   const codeRef = useRef(code)
   codeRef.current = code
   const casesRef = useRef(cases)
@@ -408,6 +605,23 @@ export const CodeLab = forwardRef<
   runningRef.current = running
   const untouchedRef = useRef(untouched)
   untouchedRef.current = untouched
+  /** 「运行」的稳定入口：键盘 Ctrl+Enter 和 imperative handle 都走它 */
+  const runRef = useRef<() => void>(() => {})
+  /** 字号快捷键的稳定入口（window 监听只挂一次，不跟着 render 重建） */
+  const fontRef = useRef({ bump: (_delta: number) => {}, reset: () => {} })
+
+  /**
+   * 把焦点送回编辑器。CodeMirror 的 view 要等一帧才挂上，
+   * 所以挂载后调用时做几次重试，而不是 setTimeout 一次赌运气。
+   */
+  const focusEditorNow = useCallback((attempt = 0) => {
+    const view = editorRef.current?.view
+    if (view) {
+      view.focus()
+      return
+    }
+    if (attempt < 10) window.setTimeout(() => focusEditorNow(attempt + 1), 60)
+  }, [])
 
   const pushEntries = useCallback((...items: TerminalEntry[]) => {
     if (!items.length) return
@@ -421,6 +635,40 @@ export const CodeLab = forwardRef<
     // 只在首次挂载时补写默认用例
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  /**
+   * 字号偏好：设置弹窗改了字号会广播 CustomEvent，这里接住并同步。
+   * 只读 localStorage 不够 —— 同一标签页里改完设置，本组件不会重新挂载。
+   */
+  useEffect(() => {
+    const onFont = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail
+      setFontSize(typeof detail === 'number' ? clampEditorFont(detail) : readEditorFont())
+    }
+    window.addEventListener(EDITOR_FONT_EVENT, onFont)
+    return () => window.removeEventListener(EDITOR_FONT_EVENT, onFont)
+  }, [])
+
+  // 字号变了要让 CodeMirror 重新量行高（光标 / 折叠 / 滚动位置都按行高算），
+  // 否则改完字号要等下一次输入才对得齐。
+  useEffect(() => {
+    editorRef.current?.view?.requestMeasure()
+  }, [fontSize])
+
+  /**
+   * 进题后自动聚焦编辑器（专家画像 F5：不点编辑器直接敲字就该进代码）。
+   * 只在焦点还在 body 上时抢：用户已经在搜索框 / 笔记里打字时不打断他。
+   */
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const active = document.activeElement
+      const idle =
+        !active || active === document.body || active === document.documentElement
+      if (!idle) return
+      focusEditorNow()
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [problem.no, focusEditorNow])
 
   useEffect(() => {
     if (code === state.code) return
@@ -457,7 +705,23 @@ export const CodeLab = forwardRef<
 
   /** 用一组「存档层」的用例重置列表，边界用例再合并回末尾（「示例」按钮走这条） */
   const resetToBaseCases = (base: TestCase[]) => {
-    persistCases(mergeEdgeCases(base, dataEdgeCases))
+    persistCases(mergeEdgeCases(base, visibleDataEdgeCases))
+  }
+
+  /**
+   * 显示 / 隐藏「超出题面约束」的用例。
+   * 打开时它们也会进用例列表并参与运行，但判题按软失败处理（输入本身不合法，不能算你没写对）。
+   */
+  const toggleOutOfScope = () => {
+    const next = !includeOutOfScope
+    setIncludeOutOfScope(next)
+    saveUiFlag(`lab.edge.outOfScope.${problem.no}`, next)
+    const saved = progress.stateOf(problem.no).cases ?? []
+    const base = saved.length ? saved : buildCases()
+    const merged = mergeEdgeCases(base, next ? [...edgeInScope, ...edgeOutOfScope] : edgeInScope)
+    setCases(merged)
+    setResults({})
+    if (next) setEdgeOpen(true)
   }
 
   const addCase = (call = '', expected = '') => {
@@ -467,7 +731,8 @@ export const CodeLab = forwardRef<
         id: `case-${Date.now()}-${casesRef.current.length}`,
         call: call || defaultCall(),
         expected,
-        kind: 'example' as const,
+        // 自造用例单独记一类：统计里不能再算进「官方示例」（专家画像 F12）
+        kind: 'mine' as const,
       },
     ]
     persistCases(next)
@@ -523,21 +788,78 @@ export const CodeLab = forwardRef<
     [problem.no, progress, toast],
   )
 
-  useImperativeHandle(ref, () => ({
-    loadCase(call: string, expected: string) {
-      const exists = casesRef.current.some(
-        (item) => item.call === call && item.expected === expected,
-      )
-      if (exists) {
-        toast('这个用例已经在下面了')
-        setTab('cases')
-        return
-      }
-      addCase(call, expected)
-      toast('已载入用例，点「运行」试试', 'success')
+  /** 给自造用例起名 / 改名（空名字等于没名字，不占地方） */
+  const renameCase = (id: string, name: string) => {
+    const trimmed = name.trim()
+    persistCases(
+      casesRef.current.map((item) => (item.id === id ? { ...item, name: trimmed } : item)),
+    )
+  }
+
+  /**
+   * 存档用例的方法名和当前签名对不上（题面签名改过、或从别的题导进来的）：
+   * 首跑必然 AttributeError，所以提前在卡片上标黄，并给一个「改成当前签名」的按钮。
+   * 只提示、不自动改 —— 用户可能就是想调别的函数。
+   */
+  const methodMismatches = useMemo(() => {
+    const expected = signature.method
+    if (!expected || expected === '__init__') return []
+    const out: { id: string; found: string }[] = []
+    for (const item of cases) {
+      const found = calledMethodName(item.call)
+      if (!found || found === expected) continue
+      if (found.startsWith('_') || NON_METHOD_CALLS.has(found)) continue
+      out.push({ id: item.id, found })
+    }
+    return out
+  }, [cases, signature.method])
+
+  const mismatchById = useMemo(
+    () => new Map(methodMismatches.map((entry) => [entry.id, entry.found])),
+    [methodMismatches],
+  )
+
+  /** 汇总条上要念出来的旧方法名（去重后按顿号连起来） */
+  const mismatchNames = useMemo(
+    () => [...new Set(methodMismatches.map((entry) => entry.found))].join('、'),
+    [methodMismatches],
+  )
+
+  /** 把一条用例的调用名换成当前签名的方法名（`Solution().solve(` → `Solution().trap(`） */
+  const fixCaseMethod = (id: string, found: string) => {
+    const expected = signature.method
+    if (!expected) return
+    const pattern = escapeRegExp(found)
+    persistCases(
+      casesRef.current.map((item) => {
+        if (item.id !== id) return item
+        const call = item.call
+          .replace(new RegExp(`(\\.\\s*)${pattern}(\\s*\\()`), `$1${expected}$2`)
+          .replace(new RegExp(`^\\s*${pattern}(\\s*\\()`), `${expected}$1`)
+        return { ...item, call }
+      }),
+    )
+    toast(`已把调用改成 ${expected}，再跑一次`, 'success')
+  }
+
+  const bumpFont = useCallback(
+    (delta: number) => {
+      // 以 localStorage 里的当前值为准，避免闭包里拿到上一次的字号
+      const next = writeEditorFont(readEditorFont() + delta)
+      setFontSize(next)
+      toast(`编辑器字号 ${next}px`)
     },
-    loadCode,
-  }))
+    [toast],
+  )
+
+  const resetFont = useCallback(() => {
+    const next = writeEditorFont(EDITOR_FONT_DEFAULT)
+    setFontSize(next)
+    toast(`编辑器字号已复位 ${EDITOR_FONT_DEFAULT}px`)
+  }, [toast])
+
+  // window 上的 keydown 只挂一次，用 ref 拿到最新的回调（不然每次 render 都要重挂）
+  fontRef.current = { bump: bumpFont, reset: resetFont }
 
   const runAll = async () => {
     if (runningRef.current) return
@@ -569,16 +891,16 @@ export const CodeLab = forwardRef<
           return acc
         }, {}),
       )
-      if (tabRef.current !== 'terminal') setTab('cases')
+      // 不切 tab：停在用户正在看的那一页（用例 tab 会显示中性提示，控制台也有自己的文案）
       toast('模板还没改，先写实现再运行')
-      editorRef.current?.view?.focus()
+      focusEditorNow()
       return
     }
     setUntouched(false)
     setRunning(true)
+    // 冷启动（运行时还没就绪）时先亮出「加载 Python…」，不等 status 变成 loading
+    if (status !== 'ready') setBooting(true)
     setOutcome(null)
-    // 正在用终端就别把它踹掉：终端里的历史和多行草稿是组件内 state，切走就没了
-    if (tabRef.current !== 'terminal') setTab('console')
     setResults({})
     setTrace(null)
     const started = Date.now()
@@ -605,6 +927,7 @@ export const CodeLab = forwardRef<
           kind: source?.kind === 'edge' ? 'edge' : 'example',
           problemNo: problem.no,
           extreme: source?.extreme === true,
+          outOfConstraint: source?.outOfConstraint === true,
         })
         next[item.id] = {
           ok: verdict.ok,
@@ -654,7 +977,14 @@ export const CodeLab = forwardRef<
         setOutcome(hardTotal ? 'fail' : softTotal ? null : allPassed ? 'pass' : 'fail')
         window.setTimeout(() => setOutcome(null), 1500)
       }
+      // toast 的优先级：官方示例 / 自造用例的硬失败最重要（那是真错），
+      // 边界硬失败次之，边界软失败只提示。以前只有边界分支，官方示例挂了反而不吭声（画像实测）。
+      const exampleHard = Object.entries(next).filter(([id, item]) => {
+        const source = cases.find((entry) => entry.id === id)
+        return item.ok === false && !item.soft && source?.kind !== 'edge'
+      }).length
       if (allPassed && !softTotal) toast('全部用例通过', 'success')
+      else if (exampleHard) toast(`有 ${exampleHard} 条用例没通过，看「用例」里的期望与实际`, 'error')
       else if (edgeBad) toast(`有 ${edgeBad} 条边界用例没通过，展开看看失败原因`, 'error')
       else if (edgeSoft) toast(`${edgeSoft} 条边界用例与参考解不一致（不计入判定，点开看看）`, 'default')
       else if (!judged.length) toast('已运行 · 这些用例没有期望值，只跑不判', 'default')
@@ -668,25 +998,75 @@ export const CodeLab = forwardRef<
       toast(message, 'error')
     } finally {
       setRunning(false)
+      setBooting(false)
     }
   }
 
-  const runRef = useRef<() => void>(() => {})
   runRef.current = () => {
     void runAll()
   }
 
+  useImperativeHandle(ref, () => ({
+    loadCase(call: string, expected: string) {
+      const exists = casesRef.current.some(
+        (item) => item.call === call && item.expected === expected,
+      )
+      if (exists) {
+        toast('这个用例已经在下面了')
+        setTab('cases')
+        return
+      }
+      addCase(call, expected)
+      toast('已载入用例，点「运行」试试', 'success')
+    },
+    loadCode,
+    run() {
+      // running 时 runAll 自己会 return：外部连点 / 快捷键重入都是安全的
+      void runAll()
+    },
+    focusEditor() {
+      focusEditorNow()
+    },
+    resetRun() {
+      // 「默写一遍」清回模板时要把上一轮结果一起清掉：
+      // 否则右侧还挂着「判定 3：3 通过」，看起来像刚写对了（初学者画像 R2 实测）。
+      setResults({})
+      setOutcome(null)
+      setTrace(null)
+      setVars([])
+    },
+  }))
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey
+      // 字号快捷键放在 .term 判断之前：终端里也允许调字号
+      if (mod && !event.altKey) {
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault()
+          fontRef.current.bump(1)
+          return
+        }
+        if (event.key === '-' || event.key === '_') {
+          event.preventDefault()
+          fontRef.current.bump(-1)
+          return
+        }
+        if (event.key === '0') {
+          event.preventDefault()
+          fontRef.current.reset()
+          return
+        }
+      }
       const target = event.target as HTMLElement | null
       // 终端自己管 Enter / Ctrl+Enter，全局快捷键不能抢（否则一条命令会执行两次）
       if (target?.closest('.term')) return
-      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      if (mod && event.key === 'Enter') {
         event.preventDefault()
         runRef.current()
         return
       }
-      if ((event.metaKey || event.ctrlKey) && event.key === '`') {
+      if (mod && event.key === '`') {
         event.preventDefault()
         setTab('terminal')
         window.setTimeout(() => terminalRef.current?.focus(), 30)
@@ -856,13 +1236,19 @@ export const CodeLab = forwardRef<
     return items
   }, [problem, defaultCall, signature.params, kinds.list, kinds.tree])
 
+  /**
+   * 运行时正在下载 / 正在启动：首次约 10MB，5–13 秒。
+   * booting 是「点了运行但 status 还没翻成 loading」的那一帧，也要算进来。
+   */
+  const loadingRuntime = booting || status === 'loading'
+
   const statusText =
-    status === 'loading'
-      ? '正在加载 Python…'
-      : status === 'running'
-        ? '运行中…'
-        : status === 'error'
-          ? '运行时错误'
+    status === 'error'
+      ? '运行时错误'
+      : loadingRuntime
+        ? '正在加载运行时（首次约 10MB）'
+        : status === 'running'
+          ? '运行中…'
           : status === 'ready'
             ? 'Python 就绪'
             : 'Python 待命'
@@ -878,18 +1264,30 @@ export const CodeLab = forwardRef<
   /**
    * 失败原因文案：有期望的用例抛了异常时，说「运行报错」比说「输出不符」更接近事实
    * （判题规则仍然是「有期望按输出比」，这里只改展示）。
+   * `'Solution' object has no attribute 'solve'` 这类报错单独翻译成「方法名可能已变」，
+   * 比把 Python 原文甩给用户有用（专家画像 F10）。
    */
   const reasonLabel = (result: CaseResult): string => {
+    if (result.error) {
+      const missing = missingAttribute(result.error)
+      if (missing && signature.method && missing !== signature.method) {
+        return `方法名可能已变：用例调用 ${missing}，当前签名 ${signature.method}`
+      }
+    }
     if (result.reason === 'expected' && result.error) return '运行报错 · 输出与期望不符'
     return failReasonText(result.reason, judgeReturnType)
   }
 
   /**
-   * 用例分两段渲染：官方示例永远平铺，边界用例收进一行折叠条。
-   * 10 条用例里 7 条是边界，全铺开会把 3 条官方示例直接淹掉。
+   * 用例分三段渲染：官方示例平铺 / 自造用例单独一段 / 边界用例收进折叠条。
+   * 10 条用例里 7 条是边界，全铺开会把 3 条官方示例直接淹掉；
+   * 自造用例必须和官方示例分开统计（专家画像 F12）。
    */
   const caseRows = cases.map((item, index) => ({ item, index }))
-  const exampleRows = caseRows.filter((row) => row.item.kind !== 'edge')
+  const exampleRows = caseRows.filter(
+    (row) => row.item.kind !== 'edge' && row.item.kind !== 'mine',
+  )
+  const mineRows = caseRows.filter((row) => row.item.kind === 'mine')
   const edgeRows = caseRows.filter((row) => row.item.kind === 'edge')
   const judgedOf = (rows: { item: TestCase }[]) =>
     rows.filter((row) => {
@@ -904,34 +1302,57 @@ export const CodeLab = forwardRef<
   /** 列表里的边界用例条数（官方示例之外的那些） */
   const edgeTotal = edgeRows.length
   const edgeJudged = judgedOf(edgeRows)
-  const edgePassed = passedOf(edgeRows)
   /** 跑过之后失败的边界用例条数：用例 tab 的徽标变红 / 折叠条变红都用它 */
   const edgeFailed = edgeRows.filter((row) => results[row.item.id]?.ok === false && !results[row.item.id]?.soft).length
   const edgeSoft = edgeRows.filter((row) => results[row.item.id]?.ok === false && results[row.item.id]?.soft).length
   const exampleJudged = judgedOf(exampleRows)
-  const examplePassed = passedOf(exampleRows)
   const exampleFailed = failedOf(exampleRows)
+  const mineJudged = judgedOf(mineRows)
+  const mineFailed = failedOf(mineRows)
   // 硬失败才算失败；边界用例的软失败单独计数
   const failedTotal = resultsList.filter((entry) => entry.result.ok === false && !entry.result.soft).length
   const softTotal = resultsList.filter((entry) => entry.result.ok === false && entry.result.soft).length
   const unjudgedTotal = resultsList.filter((entry) => entry.result.ok === null).length
 
   /**
-   * 汇总文案：把「判定」和「只运行」分开说。
+   * 汇总文案：判定 / 通过 / 未通过 / 只运行 四个数分开说。
    * 全量题库里 94% 的边界用例没有期望值，若写成「7/7 通过」就是假绿灯 ——
    * 一条都没判过时永远不出现「通过」二字。
+   * 失败数必须写出来：以前写「判定 4（3 通过）」，剩下那 1 条失败被吞掉，
+   * 用户只能自己数（熟练画像 F11、专家画像 F11）。
    */
-  const verdictOf = (rows: { item: TestCase }[], judged: number, passed: number, soft = 0) => {
+  const verdictOf = (rows: { item: TestCase }[]) => {
     const total = rows.length
     const ran = rows.filter((row) => results[row.item.id] !== undefined).length
+    const judged = judgedOf(rows)
+    const passed = passedOf(rows)
+    const soft = rows.filter((row) => {
+      const result = results[row.item.id]
+      return result?.ok === false && result.soft === true
+    }).length
+    // 判定过的里面：通过的 + 软不一致的，剩下的就是硬失败
+    const failed = Math.max(0, judged - passed - soft)
     if (!judged) return `${total} 条 · 判定 0 · 运行 ${ran}`
     const unjudged = total - judged
-    const softText = soft ? ` · ${soft} 与参考解不一致` : ''
-    return `判定 ${judged}（${passed} 通过${softText}）${unjudged ? ` · 只运行 ${unjudged}` : ''}`
+    return [
+      `判定 ${judged}：${passed} 通过`,
+      failed ? `${failed} 未通过` : '',
+      soft ? `${soft} 与参考解不一致` : '',
+      unjudged ? `只运行 ${unjudged}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ')
   }
-  const exampleVerdict = verdictOf(exampleRows, exampleJudged, examplePassed)
-  const edgeVerdict = verdictOf(edgeRows, edgeJudged, edgePassed, edgeSoft)
-  const summaryTone = failedTotal ? 'fail' : softTotal ? 'soft' : exampleJudged || edgeJudged ? 'pass' : 'na'
+  const exampleVerdict = verdictOf(exampleRows)
+  const mineVerdict = verdictOf(mineRows)
+  const edgeVerdict = verdictOf(edgeRows)
+  const summaryTone = failedTotal
+    ? 'fail'
+    : softTotal
+      ? 'soft'
+      : exampleJudged || mineJudged || edgeJudged
+        ? 'pass'
+        : 'na'
   /** 边界折叠条自己的语义色：硬失败红、与参考解不一致琥珀、全过绿 */
   const edgeTone = edgeFailed ? 'fail' : edgeSoft ? 'soft' : edgeJudged ? 'pass' : 'na'
   /** 边界折叠条上的一句话结论 */
@@ -958,9 +1379,18 @@ export const CodeLab = forwardRef<
             const actual = result.error
               ? `报错：${result.error.split('\n').slice(-1)[0].slice(0, 120)}`
               : `输出 ${result.repr || '（空）'}`
-            const tag = item.kind === 'edge' ? '[边界] ' : ''
-            const why = result.ok === false ? `；判失败：${reasonLabel(result)}` : ''
-            return `用例${index + 1}${tag}：${item.call} → ${actual}；期望 ${item.expected || '（未填）'}${why}`
+            const tag =
+              item.kind === 'edge' ? '[边界] ' : item.kind === 'mine' ? '[自造] ' : ''
+            const label = item.name ? `${item.name}：` : ''
+            // 软失败（边界用例与参考解不一致）不能写成「判失败」：
+            // AI 判题会把「判失败」当硬错误，于是把所有写了防御 guard 的正确解都判错。
+            const why =
+              result.ok === false
+                ? result.soft
+                  ? '；与参考解不一致（软失败，不计入判定，不作为判错依据）'
+                  : `；判失败：${reasonLabel(result)}`
+                : ''
+            return `用例${index + 1}${tag}${label}${item.call} → ${actual}；期望 ${item.expected || '（未填）'}${why}`
           })
           .join('\n')
           .slice(0, 1200)}`,
@@ -981,6 +1411,7 @@ export const CodeLab = forwardRef<
       result && result.ok === false && !result.error && item.expected.trim()
         ? outputDiff(item.expected, result.repr)
         : null
+    const mismatch = mismatchById.get(item.id)
     return (
       <div
         className={`case${tone === 'pass' ? ' case--pass' : ''}${
@@ -988,9 +1419,26 @@ export const CodeLab = forwardRef<
         }${tone === 'soft' ? ' case--soft' : ''}`}
         key={item.id}
       >
+        {item.kind === 'mine' ? (
+          // 自造用例给一行名字：空数组 / 2^31-1 这类只有用户自己认得出（专家画像 F13）。
+          // 序号挪到这一行，调用 / 期望两行的 .case__no 留空占位保持对齐。
+          <div className="case__name-row">
+            <span className="case__no">{String(index + 1).padStart(2, '0')}</span>
+            <input
+              className="case__name"
+              value={item.name ?? ''}
+              spellCheck={false}
+              aria-label={`第 ${index + 1} 条用例的名字`}
+              placeholder="用例名（可选），例如「空数组」"
+              onChange={(e) => renameCase(item.id, e.target.value)}
+            />
+          </div>
+        ) : null}
         <div className="case__top">
-          <span className="case__no">{String(index + 1).padStart(2, '0')}</span>
-          {/* 来源标签：边界用例带一个小徽标，官方示例留空占位保持输入框对齐 */}
+          <span className="case__no">
+            {item.kind === 'mine' ? '' : String(index + 1).padStart(2, '0')}
+          </span>
+          {/* 来源标签：边界 / 自造带徽标，官方示例留空占位保持输入框对齐 */}
           {item.kind === 'edge' ? (
             <span
               className="case__tag"
@@ -1001,6 +1449,10 @@ export const CodeLab = forwardRef<
               }
             >
               边界
+            </span>
+          ) : item.kind === 'mine' ? (
+            <span className="case__tag case__tag--mine" title="你自己加的用例，不计入「官方示例」统计">
+              自造
             </span>
           ) : (
             <span className="case__tag case__tag--ghost" aria-hidden="true" />
@@ -1077,6 +1529,22 @@ export const CodeLab = forwardRef<
             placeholder="留空则只看输出，但抛异常 / 类型不符仍判失败"
           />
         </div>
+        {mismatch ? (
+          <div className="case__warn" role="status">
+            <TriangleExclamationPoint />
+            <span>
+              方法名可能已变：这条用例调用 <code>{mismatch}</code>，当前签名是{' '}
+              <code>{signature.method}</code>，首跑会报 AttributeError。
+            </span>
+            <button
+              className="btn btn--sm"
+              onClick={() => fixCaseMethod(item.id, mismatch)}
+              title={`把这条用例的调用改成 ${signature.method}（期望值不动）`}
+            >
+              改成 {signature.method}
+            </button>
+          </div>
+        ) : null}
         {result && result.ok === false && result.reason ? (
           <div className="case__reason" data-reason={result.reason}>
             {reasonLabel(result)}
@@ -1135,6 +1603,8 @@ export const CodeLab = forwardRef<
           [{index + 1}] {result.ok === true ? 'PASS' : result.ok === false ? 'FAIL' : 'INFO'}
         </span>
         {item.kind === 'edge' ? <span className="console__tag">边界</span> : null}
+        {item.kind === 'mine' ? <span className="console__tag console__tag--mine">自造</span> : null}
+        {item.name ? <span className="console__name">{item.name}</span> : null}
         <span className="dim"> · {result.ms}ms · {item.call}</span>
         <button
           className="console__trace"
@@ -1157,13 +1627,22 @@ export const CodeLab = forwardRef<
   }
 
   return (
-    <div className="lab" ref={rootRef} style={{ '--lab-cases-h': `${casesPct}%` } as CSSProperties}>
+    <div
+      className="lab"
+      ref={rootRef}
+      style={
+        {
+          '--lab-cases-h': `${casesPct}%`,
+          // 编辑器字号：用户设置值以 inline style 覆盖 --fs-code 基准（12–20px）
+          '--lab-code-fs': `${fontSize}px`,
+        } as CSSProperties
+      }
+    >
       <div className="lab__head">
-        <span className="lab__dot" />
         <span className="lab__title">代码实验室</span>
         <span className="lab__lang">Python 3</span>
         <span className="lab__status" data-tone={status === 'error' ? 'error' : 'ok'}>
-          {status === 'loading' || running ? <span className="spinner" /> : null}
+          {loadingRuntime || running ? <span className="spinner" /> : null}
           {statusText}
         </span>
         <button className="btn" onClick={() => void copyCode()} title="复制当前代码">
@@ -1185,17 +1664,25 @@ export const CodeLab = forwardRef<
           className="btn btn--run"
           data-outcome={outcome ?? 'none'}
           onClick={() => void runAll()}
-          disabled={running}
+          // 运行时还在下载时也禁用：这时点第二下只会多一次「没有反馈」的体验
+          disabled={running || loadingRuntime}
+          title={loadingRuntime ? '正在下载 Python 运行时（约 10MB），首次约 5–13 秒' : undefined}
         >
-          {running ? <span className="spinner" /> : outcome === 'pass' ? <Check /> : <Play />}
-          {running ? '运行中' : outcome === 'pass' ? '全部通过' : '运行'}
+          {loadingRuntime || running ? (
+            <span className="spinner" />
+          ) : outcome === 'pass' ? (
+            <Check />
+          ) : (
+            <Play />
+          )}
+          {loadingRuntime ? '加载 Python…' : running ? '运行中' : outcome === 'pass' ? '全部通过' : '运行'}
         </button>
       </div>
 
-      {status === 'loading' ? (
+      {loadingRuntime ? (
         <div className="lab__banner">
           <span className="spinner" />
-          首次运行需要加载 Python 运行时（本地约 10MB），稍等几秒。
+          首次运行需要加载 Python 运行时（本地约 10MB），稍等几秒 —— 下载完会自动跑这次运行。
         </div>
       ) : null}
 
@@ -1215,16 +1702,9 @@ export const CodeLab = forwardRef<
           value={code}
           height="100%"
           theme="none"
-          extensions={[python(), editorTheme, ...labStaticTheme]}
-          basicSetup={{
-            foldGutter: false,
-            highlightActiveLine: true,
-            autocompletion: true,
-            bracketMatching: true,
-            closeBrackets: true,
-            indentOnInput: true,
-          }}
-          onChange={(value) => setCode(value)}
+          extensions={editorExtensions}
+          basicSetup={editorBasicSetup}
+          onChange={handleEditorChange}
         />
       </div>
 
@@ -1276,7 +1756,7 @@ export const CodeLab = forwardRef<
             AI 判题
             {ai.verdict ? (
               <span className="count">
-                {ai.verdict === 'pass' ? '✅' : ai.verdict === 'fail' ? '❌' : '⚠️'}
+                {ai.verdict === 'pass' ? '通过' : ai.verdict === 'fail' ? '有错' : '待定'}
               </span>
             ) : ai.busy ? (
               <span className="count">…</span>
@@ -1286,11 +1766,16 @@ export const CodeLab = forwardRef<
             <span
               className="lab__summary"
               data-tone={summaryTone}
-              title={`官方示例 ${exampleVerdict}${edgeTotal ? ` · 边界用例 ${edgeVerdict}` : ''}${
-                unjudgedTotal && (exampleJudged || edgeJudged) ? ` · ${unjudgedTotal} 条未判定` : ''
+              title={`官方示例 ${exampleVerdict}${mineRows.length ? ` · 自造用例 ${mineVerdict}` : ''}${
+                edgeTotal ? ` · 边界用例 ${edgeVerdict}` : ''
+              }${
+                unjudgedTotal && (exampleJudged || mineJudged || edgeJudged)
+                  ? ` · ${unjudgedTotal} 条未判定`
+                  : ''
               }`}
             >
               <strong>示例 {exampleVerdict}</strong>
+              {mineRows.length ? <span className="dim"> · 自造 {mineVerdict}</span> : null}
               {edgeTotal ? <span className="dim"> · 边界 {edgeVerdict}</span> : null}
             </span>
           ) : null}
@@ -1332,6 +1817,34 @@ export const CodeLab = forwardRef<
 
         {tab === 'cases' ? (
           <div className="lab__cases-body">
+            {resultsList.length ? (
+              // 运行后不再跳控制台，所以汇总必须在这里能读全：
+              // 头部那个 .lab__summary 空间不够会被省略号截断（title 里有完整文本）。
+              <div className="lab__verdict" data-tone={summaryTone} role="status">
+                <span
+                  className="lab__verdict-part"
+                  data-tone={exampleJudged ? (exampleFailed ? 'fail' : 'pass') : 'na'}
+                >
+                  <span className="dim">官方示例 </span>
+                  <strong>{exampleVerdict}</strong>
+                </span>
+                {mineRows.length ? (
+                  <span
+                    className="lab__verdict-part"
+                    data-tone={mineJudged ? (mineFailed ? 'fail' : 'pass') : 'na'}
+                  >
+                    <span className="dim">自造用例 </span>
+                    <strong>{mineVerdict}</strong>
+                  </span>
+                ) : null}
+                {edgeTotal ? (
+                  <span className="lab__verdict-part" data-tone={edgeTone}>
+                    <span className="dim">边界用例 </span>
+                    <strong>{edgeVerdict}</strong>
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             {untouched ? (
               <div className="lab__untouched" role="status">
                 <Info />
@@ -1340,21 +1853,59 @@ export const CodeLab = forwardRef<
                 </span>
               </div>
             ) : null}
+            {methodMismatches.length ? (
+              <div className="lab__warn" role="status">
+                <TriangleExclamationPoint />
+                <span>
+                  方法名可能已变：有 {methodMismatches.length} 条存档用例调用{' '}
+                  <code>{mismatchNames}</code>，当前签名是 <code>{signature.method}</code> ——
+                  首跑会报 AttributeError，点用例卡片上的按钮可以一键改过来。
+                </span>
+              </div>
+            ) : null}
             {exampleRows.map(({ item, index }) => renderCaseRow(item, index))}
-            {edgeRows.length ? (
+            {mineRows.length ? (
+              <div className="lab__mine">
+                <div className="lab__mine-head">
+                  <span className="lab__mine-title">自造用例 {mineRows.length} 条</span>
+                  <span className="lab__mine-verdict" data-tone={mineFailed ? 'fail' : 'na'}>
+                    {mineVerdict}
+                  </span>
+                  <span className="lab__mine-hint">自己加的用例不计入「官方示例」统计</span>
+                </div>
+                {mineRows.map(({ item, index }) => renderCaseRow(item, index))}
+              </div>
+            ) : null}
+            {edgeRows.length || edgeOutOfScope.length ? (
               <div className="lab__edge">
-                <button
-                  className="lab__edge-toggle"
-                  data-tone={edgeTone}
-                  onClick={toggleEdgeOpen}
-                  aria-expanded={edgeOpen}
-                  title={edgeOpen ? '收起边界用例' : `展开 ${edgeTotal} 条边界用例，逐条看失败原因`}
-                >
-                  {edgeOpen ? <ChevronDown /> : <ChevronRight />}
-                  <span className="lab__edge-title">边界用例 {edgeTotal} 条</span>
-                  <span className="lab__edge-verdict">{edgeHeadline}</span>
-                  <span className="lab__edge-action">{edgeOpen ? '收起' : '展开'}</span>
-                </button>
+                {edgeOutOfScope.length ? (
+                  <div className="lab__edge-scope" data-on={includeOutOfScope ? 'true' : undefined}>
+                    <span className="lab__edge-scope-text">
+                      {includeOutOfScope
+                        ? `已显示 ${edgeOutOfScope.length} 条超出题面约束的用例（如 ${edgeOutOfScope[0].outOfConstraintWhy}）—— 它们报错只算提示，不判你没写对。`
+                        : edgeInScope.length === 0
+                          ? `这道题的自动边界用例全部超出题面约束（如 ${edgeOutOfScope[0].outOfConstraintWhy}），默认一条都不跑。`
+                          : `已隐藏 ${edgeOutOfScope.length} 条超出题面约束的用例（如 ${edgeOutOfScope[0].outOfConstraintWhy}），默认不跑，免得打断思路。`}
+                    </span>
+                    <button className="lab__edge-scope-btn" onClick={toggleOutOfScope}>
+                      {includeOutOfScope ? '收起它们' : '仍然显示并运行'}
+                    </button>
+                  </div>
+                ) : null}
+                {edgeRows.length ? (
+                  <button
+                    className="lab__edge-toggle"
+                    data-tone={edgeTone}
+                    onClick={toggleEdgeOpen}
+                    aria-expanded={edgeOpen}
+                    title={edgeOpen ? '收起边界用例' : `展开 ${edgeTotal} 条边界用例，逐条看失败原因`}
+                  >
+                    {edgeOpen ? <ChevronDown /> : <ChevronRight />}
+                    <span className="lab__edge-title">边界用例 {edgeTotal} 条</span>
+                    <span className="lab__edge-verdict">{edgeHeadline}</span>
+                    <span className="lab__edge-action">{edgeOpen ? '收起' : '展开'}</span>
+                  </button>
+                ) : null}
                 {edgeOpen ? edgeRows.map(({ item, index }) => renderCaseRow(item, index)) : null}
               </div>
             ) : null}
@@ -1391,7 +1942,7 @@ export const CodeLab = forwardRef<
               </div>
             ) : (
               <>
-                {/* 汇总先分两段：官方示例 / 边界用例，别让 7 条边界把 3 条示例淹掉 */}
+                {/* 汇总先分段：官方示例 / 自造用例 / 边界用例，别让 7 条边界把 3 条示例淹掉 */}
                 <div className="console__summary" data-tone={summaryTone}>
                   <span
                     className="console__summary-part"
@@ -1400,6 +1951,15 @@ export const CodeLab = forwardRef<
                     <span className="dim">官方示例 </span>
                     <strong>{exampleVerdict}</strong>
                   </span>
+                  {mineRows.length ? (
+                    <span
+                      className="console__summary-part"
+                      data-tone={mineJudged ? (mineFailed ? 'fail' : 'pass') : 'na'}
+                    >
+                      <span className="dim"> · 自造 </span>
+                      <strong>{mineVerdict}</strong>
+                    </span>
+                  ) : null}
                   {edgeTotal ? (
                     <span className="console__summary-part" data-tone={edgeTone}>
                       <span className="dim"> · 边界 </span>
@@ -1408,6 +1968,7 @@ export const CodeLab = forwardRef<
                   ) : null}
                 </div>
                 {exampleRows.map(({ item, index }) => renderConsoleRow(item, index))}
+                {mineRows.map(({ item, index }) => renderConsoleRow(item, index))}
                 {edgeTotal ? (
                   <div className="console__edge">
                     <button
@@ -1481,7 +2042,18 @@ export const CodeLab = forwardRef<
           代码自动保存 · <span className="kbd">{MOD_KEY} Enter</span> 运行 ·{' '}
           <span className="kbd">{MOD_KEY} `</span> 终端 · 结果按字面比对
         </span>
-        <span className="mono">Pyodide · 本地执行</span>
+        <span className="mono lab__hint-right">
+          {/* 字号读数兼复位按钮：Ctrl+= / Ctrl+- / Ctrl+0 改了这里立刻能看见 */}
+          <button
+            className="lab__fs"
+            onClick={resetFont}
+            title={`编辑器字号 ${fontSize}px（${MOD_KEY} + = 调大 · ${MOD_KEY} + - 调小 · ${MOD_KEY} + 0 复位）`}
+            aria-label={`编辑器字号 ${fontSize}px，点击复位`}
+          >
+            {fontSize}px
+          </button>
+          <span> · Pyodide · 本地执行</span>
+        </span>
       </div>
     </div>
   )

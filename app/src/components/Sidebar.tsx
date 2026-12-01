@@ -86,7 +86,7 @@ export function Sidebar() {
         <div className="seal">题</div>
         <div>
           <div className="brand__name">LeetCode 训练台</div>
-          <div className="brand__sub">Huawei · 2026</div>
+          <div className="brand__sub">华为 · 2026</div>
         </div>
       </div>
 

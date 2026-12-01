@@ -67,10 +67,11 @@ function readStoredKey() {
   }
 }
 
-function readEnvFileKey() {
+/** 从 app/.env.local 里读某个键（不引第三方依赖，几十行够了） */
+function readEnvValue(name) {
   try {
     const raw = readFileSync(ENV_FILE, 'utf8')
-    const match = /^\s*DEEPSEEK_API_KEY\s*=\s*(.+?)\s*$/m.exec(raw)
+    const match = new RegExp('^\\s*' + name + '\\s*=\\s*(.+?)\\s*$', 'm').exec(raw)
     if (!match) return ''
     return match[1].trim().replace(/^['"]|['"]$/g, '')
   } catch {
@@ -78,18 +79,57 @@ function readEnvFileKey() {
   }
 }
 
+/**
+ * 上游模型平台。默认走同济大模型平台（校内免费，OpenAI 兼容，需校园 VPN）；
+ * 想换回 DeepSeek 官方只要改 app/.env.local 里的 AGI_BASE_URL / AGI_API_KEY。
+ */
+function readProvider() {
+  const baseUrl = (
+    (process.env.AGI_BASE_URL || '').trim() ||
+    readEnvValue('AGI_BASE_URL') ||
+    'https://agi.tongji.edu.cn/v1'
+  ).replace(/\/+$/, '')
+  const model =
+    (process.env.AGI_MODEL || '').trim() ||
+    readEnvValue('AGI_MODEL') ||
+    readEnvValue('DEEPSEEK_MODEL') ||
+    'DeepSeek-V4.1-Flash'
+  let hostname = 'agi.tongji.edu.cn'
+  let prefix = '/v1'
+  try {
+    const parsed = new URL(baseUrl)
+    hostname = parsed.hostname
+    prefix = parsed.pathname.replace(/\/+$/, '')
+  } catch {
+    // 配置写错了就退回默认值，别让服务起不来
+  }
+  return { baseUrl, hostname, prefix, model }
+}
+
+
 function readApiKey() {
-  return readStoredKey() || (process.env.DEEPSEEK_API_KEY || '').trim() || readEnvFileKey()
+  return (
+    readStoredKey() ||
+    (process.env.AGI_API_KEY || '').trim() ||
+    readEnvValue('AGI_API_KEY') ||
+    (process.env.DEEPSEEK_API_KEY || '').trim() ||
+    readEnvValue('DEEPSEEK_API_KEY')
+  )
 }
 
 /** 只回「有没有配」和尾号，永远不回完整 Key */
 function keyStatus() {
   const stored = readStoredKey()
-  const key = stored || (process.env.DEEPSEEK_API_KEY || '').trim() || readEnvFileKey()
-  if (!key) return { configured: false, source: 'none', hint: '' }
-  const source = stored ? 'settings' : process.env.DEEPSEEK_API_KEY ? 'env' : 'file'
+  const key = stored || readApiKey()
+  const provider = readProvider()
+  if (!key) return { configured: false, source: 'none', hint: '', ...provider }
+  const source = stored
+    ? 'settings'
+    : process.env.AGI_API_KEY || process.env.DEEPSEEK_API_KEY
+      ? 'env'
+      : 'file'
   const tail = key.length >= 4 ? key.slice(-4) : ''
-  return { configured: true, source, hint: 'sk-…' + tail }
+  return { configured: true, source, hint: 'sk-…' + tail, ...provider }
 }
 
 const KEY_PATTERN = /^sk-[A-Za-z0-9_-]{16,}$/
@@ -119,41 +159,107 @@ function sendJson(res, status, payload) {
 
 function proxyDeepSeek(req, res) {
   const key = readApiKey()
+  const provider = readProvider()
   if (!key) {
     sendJson(res, 401, {
       error: {
         message:
-          '缺少 DEEPSEEK_API_KEY：请把 Key 写进 app\\.env.local（DEEPSEEK_API_KEY=sk-xxx），然后重启训练台。',
+          '还没配置模型 Key：打开「设置 → AI 解析」填一个，或写进 app/.env.local（AGI_API_KEY=sk-xxx）。',
       },
     })
     return
   }
-  const targetPath = req.url.replace(/^\/api\/deepseek/, '') || '/'
-  const headers = { ...req.headers }
-  delete headers.host
-  delete headers.connection
-  headers.host = 'api.deepseek.com'
-  headers.authorization = `Bearer ${key}`
 
-  const upstream = httpsRequest(
-    {
-      hostname: 'api.deepseek.com',
-      port: 443,
-      path: targetPath,
-      method: req.method,
-      headers,
-    },
-    (upstreamRes) => {
-      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers)
-      // 边收边发：AI 判题/解析用的是 SSE 流式响应，不能整体缓冲
-      upstreamRes.pipe(res)
-    },
-  )
-  upstream.on('error', (error) => {
-    if (!res.headersSent) sendJson(res, 502, { error: { message: `上游请求失败：${error.message}` } })
-    else res.end()
+  // 先把请求体读全：要改 model 字段，而且体积很小（判题 prompt 几十 KB）
+  const chunks = []
+  req.on('data', (chunk) => chunks.push(chunk))
+  req.on('error', () => {
+    if (!res.headersSent) sendJson(res, 400, { error: { message: '读取请求体失败' } })
   })
-  req.pipe(upstream)
+  req.on('end', () => {
+    let body = Buffer.concat(chunks)
+    // 前端按 OpenAI 官方习惯写 deepseek-chat；同济平台要它自己的模型名，
+    // 这里统一改写，前端不用关心后端是哪个平台。
+    if (body.length) {
+      try {
+        const parsed = JSON.parse(body.toString('utf8'))
+        if (!parsed.model || /^deepseek-(chat|reasoner)$/i.test(String(parsed.model))) {
+          parsed.model = provider.model
+        }
+        body = Buffer.from(JSON.stringify(parsed), 'utf8')
+      } catch {
+        // 不是 JSON 就原样转发（比如 /models）
+      }
+    }
+
+    const targetPath = provider.prefix + (req.url.replace(/^\/api\/deepseek/, '') || '/')
+    const headers = { ...req.headers }
+    delete headers.host
+    delete headers.connection
+    delete headers['content-length']
+    headers.host = provider.hostname
+    headers.authorization = 'Bearer ' + key
+    headers['content-length'] = body.length
+
+    const upstream = httpsRequest(
+      {
+        hostname: provider.hostname,
+        port: 443,
+        path: targetPath,
+        method: req.method,
+        headers,
+        // 校内平台有 IPv6 记录时，走 IPv6 会绕过校园 VPN 的 IPv4 隧道 —— 强制 IPv4
+        family: 4,
+        timeout: 180000,
+      },
+      (upstreamRes) => {
+        // 403「当前网络环境不支持」= 没连校园 VPN，换成一句人话
+        if (upstreamRes.statusCode === 403) {
+          const parts = []
+          upstreamRes.on('data', (chunk) => parts.push(chunk))
+          upstreamRes.on('end', () => {
+            let detail = ''
+            try {
+              detail = JSON.parse(Buffer.concat(parts).toString('utf8'))?.error?.message || ''
+            } catch {
+              detail = Buffer.concat(parts).toString('utf8').slice(0, 120)
+            }
+            sendJson(res, 403, {
+              error: {
+                message:
+                  '连不上同济大模型平台（403）：请先连校园网 / 校园 VPN 再试。' +
+                  (detail ? ' 平台原话：' + detail : ''),
+              },
+            })
+          })
+          return
+        }
+        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers)
+        // 边收边发：AI 判题/解析用的是 SSE 流式响应，不能整体缓冲
+        upstreamRes.pipe(res)
+      },
+    )
+    upstream.on('timeout', () => {
+      upstream.destroy(new Error('上游 180 秒没有响应'))
+    })
+    upstream.on('error', (error) => {
+      if (!res.headersSent) {
+        sendJson(res, 502, {
+          error: {
+            message:
+              '上游请求失败（' +
+              provider.hostname +
+              '）：' +
+              error.message +
+              '。如果是校内平台，检查校园 VPN 是否连着。',
+          },
+        })
+      } else {
+        res.end()
+      }
+    })
+    upstream.end(body)
+  })
 }
 
 // 桌面版首屏要拉 problems.json(3.4MB) + tutorials.json(2.9MB)，不压缩的话每个页面 6.3MB。

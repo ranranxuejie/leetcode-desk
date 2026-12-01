@@ -1,4 +1,4 @@
-﻿export type Level = 'Easy' | 'Medium' | 'Hard'
+export type Level = 'Easy' | 'Medium' | 'Hard'
 export type Status = 'todo' | 'learning' | 'done'
 export type Rating = 'read' | 'recall' | 'variant'
 
@@ -156,17 +156,32 @@ export interface TestCase {
   call: string
   expected: string
   /**
-   * 用例来源：example 官方示例 / edge 边界用例（数据生成或「边界」按钮补的）。
+   * 用例来源：example 官方示例 / edge 边界用例（数据生成或「边界」按钮补的）/
+   * mine 用户自己加的（统计时不能算进「官方示例」）。
    * 旧存档里没有这个字段，一律当 example 处理。
    */
-  kind?: 'example' | 'edge'
+  kind?: 'example' | 'edge' | 'mine'
+  /** 用户给自造用例起的名字（「空数组」「2^31-1」这类），官方/边界用例没有 */
+  name?: string
   /** 输入含 ±2^31 极端哨兵值：期望不可信，报错也只算软提示 */
   extreme?: boolean
+  /**
+   * 输入越出题面约束（题面写 `2 <= nums.length`，用例却是空列表）。
+   * 这类用例默认不进用例列表；用户手动展开后运行，报错也只算软提示。
+   */
+  outOfConstraint?: boolean
+  /** 越界的理由（给 UI 解释用，例如「nums.length 2 ~ 10^4，这条输入长度是 0（空）」） */
+  outOfConstraintWhy?: string
 }
 
 export interface ReviewEntry {
   at: number
   result: 'pass' | 'fail'
+  /**
+   * 「完全忘了」：这次没过是彻底忘了，间隔压到 6 小时（而不是 1 天）。
+   * 见 utils.reviewIntervalDays。
+   */
+  again?: boolean
 }
 
 /**

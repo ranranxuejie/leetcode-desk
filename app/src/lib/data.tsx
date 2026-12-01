@@ -138,11 +138,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
     ])
       .then(([problems, tutorials, meta]) => {
         if (!alive) return
+        /**
+         * 题库里有 336 道题的 tags 数组带空串（`['广度优先搜索','数组','动态规划','','']`），
+         * 直接把 tags 铺成列表会渲染出空标签、并在 React 里撞出 duplicate key 警告。
+         * 数据侧应该在 build_web_data.py 里过滤，这里先兜住，保证界面不脏。
+         */
+        const clean = problems.map((problem) => ({
+          ...problem,
+          tags: Array.isArray(problem.tags)
+            ? problem.tags.filter((tag) => typeof tag === 'string' && tag.trim() !== '')
+            : [],
+        }))
         setBundle({
-          problems,
+          problems: clean,
           tutorials,
           meta,
-          byNo: new Map(problems.map((p) => [p.no, p])),
+          byNo: new Map(clean.map((p) => [p.no, p])),
           byDoc: new Map(tutorials.map((d) => [d.id, d])),
         })
       })

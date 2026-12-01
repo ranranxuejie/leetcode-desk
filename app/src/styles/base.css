@@ -46,17 +46,8 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* 顶部一层极淡的琥珀光晕，给纯黑背景一点纵深（不是纹理噪点） */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(900px 420px at 22% -12%, var(--ambient-amber), transparent 70%),
-    radial-gradient(700px 380px at 100% -8%, var(--ambient-blue), transparent 72%);
-}
+/* 背景就是背景：以前这里铺了两团琥珀/蓝色径向光斑，属于「内容后面有彩色雾」，
+   读起来像 AI 模板；去掉后纯色 canvas 自己就有纵深（材质靠表面层级和发丝线）。 */
 
 /* ---------------------------------------------------------------- 标题 */
 
@@ -242,18 +233,14 @@ samp {
   letter-spacing: -0.01em;
 }
 
-/* 小标签：拉丁文全大写才加宽字距，中文直接小字 + 微字距 */
+/* 小标签：句首大写、不加宽字距、不全大写。
+   以前是 11px 半粗 + 0.12em 字距的全大写微型标签，压在每张卡片标题上方 ——
+   这是「AI 仪表盘」最典型的装饰，标题已经说了的事不要再飘一行小字。 */
 .eyebrow {
   font-size: var(--fs-xs);
-  font-weight: var(--fw-semibold);
-  letter-spacing: var(--ls-wide);
+  font-weight: var(--fw-regular);
   color: var(--text-3);
   line-height: var(--lh-snug);
-}
-
-.eyebrow--caps {
-  text-transform: uppercase;
-  letter-spacing: var(--ls-caps);
 }
 
 .muted {
@@ -274,7 +261,7 @@ samp {
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 4px;
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   color: var(--text-2);

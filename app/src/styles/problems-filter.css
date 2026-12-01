@@ -1,0 +1,76 @@
+/* ==========================================================================
+   题库页增量 · 标签/专题筛选与行状态
+   --------------------------------------------------------------------------
+   只补 pages.css 之上缺的那几块，不改既有规则：
+
+     1. 行上的状态文字（未开始 / 学习中 / 已掌握）—— 原来只有一个 8px 圆点，
+        一次筛选里 21 个灰点，分不出「没做过」和「在做」（熟练者 F5）。
+     2. 到期错题的「该复习」标记 —— 原来只有「错题」两个字，到期与未到期同形。
+     3. 状态列宽度：从 52px 放到 82px。1366×768 下题目列仍有 600px 以上，
+        不会挤坏；720px 以下那档本来就会隐藏频度/通过率/分级列。
+
+   约定：只用 tokens.css 的语义令牌（颜色、字号、间距全部走变量），
+   不写字面色值；浅色主题换 tokens 时自动跟随。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 状态列 */
+
+.problems-page .problem-table .col-status {
+  width: 82px;
+  text-align: left;
+}
+
+.problems-page .row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  white-space: nowrap;
+}
+
+.problems-page .row-status__text {
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+  color: var(--text-3);
+}
+
+/* 「在做」和「已掌握」用语义色区分：灰 → 琥珀 → 绿，扫一眼就知道进度 */
+.problems-page .row-status[data-status='learning'] .row-status__text {
+  color: var(--accent-text);
+}
+
+.problems-page .row-status[data-status='done'] .row-status__text {
+  color: var(--success-text);
+}
+
+/* ---------------------------------------------------------------- 到期标记 */
+
+.problems-page .problem-sub__due {
+  flex: none;
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-2xs);
+  line-height: var(--lh-snug);
+  color: var(--accent-text);
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-xs);
+  white-space: nowrap;
+}
+
+/* 错题 / 该复习挪到副信息行最前面：窄屏被省略号截断时优先保住它们 */
+.problems-page .problem-sub__wrong,
+.problems-page .problem-sub__due {
+  flex: none;
+}
+
+/* 笔记命中：搜索词只出现在「我的笔记」里时给一个来源标记（专家画像 F17） */
+.problems-page .problem-sub__note {
+  flex: none;
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-2xs);
+  line-height: var(--lh-snug);
+  color: var(--info-text);
+  background: var(--info-wash);
+  border: 1px solid var(--info-line);
+  border-radius: var(--r-xs);
+  white-space: nowrap;
+}

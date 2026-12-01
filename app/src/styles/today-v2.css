@@ -1,0 +1,349 @@
+/* ==========================================================================
+   今日页 v2 · 优先级重排 / 回归开场 / 计划时长预算
+   --------------------------------------------------------------------------
+   只放本页新增的类，以及对既有类的「作用域内」微调：
+   全部挂在 .today-page 下，pages.css / components.css 一行都不改。
+   颜色、字号、间距、圆角只引用 tokens.css 的语义令牌（不写字面值）。
+
+   结构（左栏自上而下）：待复习 → 今日计划 → 继续上次
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- 1. 矮屏压缩
+   1366×768 / 1440×900 这类屏：h1、说明文字、统计条各收一档，
+   把首屏让给「待复习」—— 以前它 top=1007px，在折叠线以下。
+   高屏（>900px）保持原来的排场，不动。 */
+@media (max-height: 900px) {
+  .today-page .hero {
+    align-items: start;
+    gap: var(--sp-6);
+    padding-bottom: var(--sp-4);
+  }
+
+  .today-page .hero__kicker {
+    margin-bottom: var(--sp-2);
+  }
+
+  .today-page .hero h1 {
+    font-size: clamp(var(--fs-3xl), 2.6vw, var(--fs-4xl));
+  }
+
+  .today-page .hero__sub {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin-top: var(--sp-2);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-normal);
+  }
+
+  /* 矮屏整块让掉右侧那格：引文被砍掉后只剩一行「从今天开始记录」，看起来像个空框
+     （初学者画像 R2 回归点）；连续天数在统计条和侧栏都还在。 */
+  .today-page .hero__side {
+    display: none;
+  }
+
+  /* 统计条从「四张竖卡」压成「四格横排」：91px → 约 40px */
+  .today-page .stats-strip {
+    margin-top: var(--sp-3);
+    gap: var(--sp-2);
+  }
+
+  .today-page .stat {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  .today-page .stat__value {
+    font-size: var(--fs-2xl);
+  }
+
+  .today-page .today-grid {
+    margin-top: var(--sp-3);
+  }
+
+  .today-page .today-grid .stack {
+    gap: var(--sp-4);
+  }
+}
+
+/* ---------------------------------------------------------------- 2. 待复习卡
+   今天最该做的一块：琥珀描边 + 数字当主角。没有到期题时退回普通卡片。 */
+
+.card.review-priority {
+  border-color: var(--accent-line);
+}
+
+.card.review-priority:hover {
+  border-color: var(--accent);
+}
+
+.card.review-priority--clear {
+  border-color: var(--border-subtle);
+}
+
+.card.review-priority--clear:hover {
+  border-color: var(--border-default);
+}
+
+.review-priority .card__body {
+  padding-top: var(--sp-3);
+}
+
+/* 窄一点时「开始复习 N 道」换到下一行，不把数字和文案挤扁 */
+.review-priority .review-teaser {
+  flex-wrap: wrap;
+}
+
+.review-priority .review-teaser__text {
+  min-width: 180px;
+}
+
+.review-priority .review-teaser > .btn {
+  margin-left: auto;
+}
+
+/* ---------------------------------------------------------------- 3. 回归开场卡
+   断更 ≥14 天：hero 下方一张「欢迎回来」，两行以内的信息 + 2 道热身题。 */
+
+.card.welcome-back {
+  margin-top: var(--sp-5);
+  padding: var(--sp-5);
+  border-color: var(--accent-line);
+  background-color: var(--mat-content-bg);
+  background-image: none;
+}
+
+/* .card:hover 的简写会把 background-image 清掉，这里按 hover 态再给一次 */
+.card.welcome-back:hover {
+  border-color: var(--accent);
+  background-color: var(--bg-surface-2);
+  background-image: none;
+}
+
+.welcome-back .eyebrow {
+  color: var(--accent-text);
+}
+
+.welcome-back__title {
+  margin-top: var(--sp-1);
+  font-family: var(--font-display);
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-tight);
+  letter-spacing: var(--ls-tight);
+  color: var(--text-1);
+}
+
+.welcome-back__text {
+  margin-top: var(--sp-2);
+  max-width: 76ch;
+  font-size: var(--fs-md);
+  line-height: var(--lh-cjk);
+  color: var(--text-2);
+}
+
+.welcome-back__problems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+.welcome-back__problem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-snug);
+  color: var(--text-1);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-pill);
+  transition:
+    border-color var(--t-base) var(--ease),
+    background var(--t-base) var(--ease);
+}
+
+.welcome-back__problem:hover {
+  border-color: var(--accent-line);
+  background: var(--bg-surface-hover);
+}
+
+.welcome-back__problem .mono {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.welcome-back__problem-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.welcome-back__problem small {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.welcome-back__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+/* ---------------------------------------------------------------- 4. 今日计划
+   卡头就是唯一的「开始第 1 题」，下面一行写合计时长；超预算再补一句。 */
+
+.plan-start-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+}
+
+.plan-start {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plan-budget {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+  color: var(--text-3);
+}
+
+.plan-budget__note {
+  padding: 0 var(--sp-4) var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--accent-text);
+}
+
+/* 每行的「上次做过 / 没做过」：做过是中性灰，没做过再淡一档 */
+.plan-item__seen {
+  color: var(--text-3);
+}
+
+.plan-item__seen--never {
+  color: var(--text-4);
+}
+
+/* ---------------------------------------------------------------- 5. 继续上次
+   从大卡降级成一行：标题 + 元信息 + 一个「打开」。 */
+
+.continue-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.continue-row__main {
+  min-width: 0;
+  flex: 1;
+}
+
+.continue-row__title {
+  display: block;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-snug);
+  color: var(--text-1);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: color var(--t-base) var(--ease);
+}
+
+.continue-row__title:hover {
+  color: var(--accent-text);
+}
+
+.continue-row__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+  color: var(--text-3);
+}
+
+/* ---------------------------------------------------------------- 6. 备份提醒
+   已经挪到两栏之后，这里只补一句「别贴着页面底边」的间距。 */
+
+.today-page > .backup-nudge {
+  margin-top: var(--sp-5);
+}
+
+/* 跨天承接：昨天没做完的计划，给一个「接过来」而不是替用户自动排 */
+.today-page .plan-carry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  color: var(--text-2);
+}
+
+.today-page .plan-carry__btn {
+  margin-left: var(--sp-1);
+}
+
+/* 矮屏（1366×768）上回归开场卡要更紧凑：它 + 待复习卡一起把「按路线排题」挤到了折叠线下
+   （回归者画像 R2 实测：mainScrollH 1172 / clientH 712） */
+@media (max-height: 820px) {
+  .today-page .card.welcome-back {
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .today-page .welcome-back__title {
+    font-size: var(--fs-lg);
+  }
+
+  .today-page .welcome-back__text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin: var(--sp-1) 0 var(--sp-2);
+    font-size: var(--fs-xs);
+  }
+
+  .today-page .welcome-back__problems {
+    margin-bottom: var(--sp-2);
+  }
+
+  .today-page .welcome-back__actions {
+    padding-top: 0;
+  }
+}
+
+/* 更矮（≤820px）再让一步：热身题的两个 chip 收起来，只留按钮。
+   卡片从 173px 压到 ~120px，把「按路线排题」往上抬一屏 */
+@media (max-height: 820px) {
+  .today-page .welcome-back__problems {
+    display: none;
+  }
+}
+
+/* unslop：欢迎回来卡不再铺一层琥珀斜向渐变，纯表面色 + 琥珀描边已经足够把它和普通卡片分开 */
+.today-page .card.welcome-back,
+.today-page .card.welcome-back:hover {
+  background-image: none;
+}

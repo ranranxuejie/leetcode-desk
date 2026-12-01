@@ -16,6 +16,12 @@ export interface KeyStatus {
   hint: string
   /** 开发模式下无法在界面里管理 */
   managedByDevServer?: boolean
+  /** 上游平台（同济大模型平台 / DeepSeek 官方…），设置页会显示出来 */
+  baseUrl?: string
+  hostname?: string
+  prefix?: string
+  /** 当前使用的模型名 */
+  model?: string
 }
 
 const DEV_STATUS: KeyStatus = {

@@ -45,7 +45,6 @@ export function Tutorials() {
     <div className="page">
       <div className="page-head">
         <div>
-          <div className="eyebrow">Textbook · 三册 {tutorials.length} 篇</div>
           <h1>教程书架</h1>
           <p>
             第一册华为核心 39 题、第二册 17 个题型专题、第三册把题库剩下的题补齐精讲——

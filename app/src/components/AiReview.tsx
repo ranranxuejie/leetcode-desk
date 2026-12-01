@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Eraser, Loader2, Send, Sparkles, Square } from 'lucide-react'
+import { Eraser, Loader2, Send, Square } from 'lucide-react'
 import { Markdown } from '../lib/markdown'
 import {
   askFollowUp,
@@ -13,9 +13,9 @@ import {
 import type { Problem } from '../lib/types'
 
 const VERDICT_TEXT: Record<string, string> = {
-  pass: '✅ 判定通过',
-  fail: '❌ 有错误',
-  unknown: '⚠️ 无法确定',
+  pass: '判定通过',
+  fail: '有错误',
+  unknown: '无法确定',
 }
 
 export function AiReview({
@@ -86,7 +86,7 @@ export function AiReview({
             </button>
           ) : (
             <button className="btn" onClick={start} title="把当前代码重新发给 AI">
-              <Sparkles /> {hasReview ? '重新判题' : 'AI 判题'}
+              {hasReview ? '重新判题' : 'AI 判题'}
             </button>
           )}
           {hasReview ? (
@@ -123,7 +123,7 @@ export function AiReview({
               每道题一个独立会话，换题不会带上上一题的历史；追问只保留最近几轮。
             </p>
             <button className="btn btn--run" onClick={start}>
-              <Sparkles /> 开始判题
+              开始判题
             </button>
           </div>
         ) : null}

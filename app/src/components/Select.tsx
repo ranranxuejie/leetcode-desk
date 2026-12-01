@@ -18,6 +18,10 @@
  * 这样不用做焦点陷阱、不用管「弹层里的 Tab 顺序」，Esc 后焦点天然就在触发器上
  * （见下面 onTriggerKeyDown 的注释）。
  *
+ * type-ahead：展开后直接敲字，按 label 定位（前缀优先，其次包含）。
+ * 中文可以打「动态」，字母靠 keywords 里的英文别名（dp / dynamic programming）。
+ * 连续按同一个字母会在候选之间循环；700ms 没输入就重新开始。
+ *
  * 取色只用 tokens.css 的语义令牌，浅色主题上线时自动跟随，不写任何色值。
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -34,6 +38,11 @@ export interface SelectOption<T extends string> {
   hint?: string
   /** 右侧的计数（专题下拉用），等宽数字右对齐 */
   count?: number
+  /**
+   * type-ahead 的额外关键词（英文别名 / 拼音 / 缩写）。
+   * 中文标签本身按 label 匹配，这里只补「标签是中文、但用户想敲字母」的情况。
+   */
+  keywords?: string[]
 }
 
 export interface SelectProps<T extends string> {
@@ -56,6 +65,8 @@ const EDGE = 8
 const MENU_MAX_HEIGHT = 320
 /** 下方空间不足这个高度时，优先向上弹 */
 const MENU_MIN_HEIGHT = 160
+/** type-ahead 的输入窗口：超过这个时间没继续输入，就当成一个新词 */
+const TYPEAHEAD_RESET_MS = 700
 
 interface MenuPos {
   style: CSSProperties
@@ -136,6 +147,40 @@ export function Select<T extends string>({
     setOpen(false)
     if (focusTrigger) triggerRef.current?.focus()
   }, [])
+
+  /* ---- type-ahead：展开后敲字定位（中文按 label，字母按 label / keywords） ---- */
+  const typeaheadRef = useRef({ buffer: '', at: 0 })
+
+  /** 2 = 前缀命中，1 = 包含命中，0 = 不命中 */
+  const matchScore = useCallback((option: SelectOption<T>, needle: string): 0 | 1 | 2 => {
+    const label = option.label.toLowerCase()
+    if (label.startsWith(needle)) return 2
+    if (option.keywords?.some((word) => word.toLowerCase().startsWith(needle))) return 2
+    if (label.includes(needle)) return 1
+    if (option.keywords?.some((word) => word.toLowerCase().includes(needle))) return 1
+    return 0
+  }, [])
+
+  /** 从 from 开始循环扫一圈：前缀命中优先，其次第一个包含命中；都没有返回 -1 */
+  const findTypeahead = useCallback(
+    (needle: string, from: number): number => {
+      if (!needle) return -1
+      let containsHit = -1
+      for (let step = 0; step < options.length; step += 1) {
+        const index = (from + step + options.length) % options.length
+        const score = matchScore(options[index], needle)
+        if (score === 2) return index
+        if (score === 1 && containsHit < 0) containsHit = index
+      }
+      return containsHit
+    },
+    [matchScore, options],
+  )
+
+  /** 收起时清空 type-ahead 缓冲，下次展开不会接着上一次的词 */
+  useEffect(() => {
+    if (!open) typeaheadRef.current = { buffer: '', at: 0 }
+  }, [open])
 
   const commit = useCallback(
     (index: number) => {
@@ -225,6 +270,24 @@ export function Select<T extends string>({
           key === 'Home' ? 0 : key === 'End' ? options.length - 1 : selectedIndex >= 0 ? selectedIndex : 0
         openMenu(index)
       }
+      return
+    }
+
+    // type-ahead：可打印字符（中文、字母、数字）按 label / 英文别名定位。
+    // 空格留给「选中」，方向键 / Home / End / Enter / Esc / Tab 的 key 长度都 > 1，不会走到这里。
+    if (key.length === 1 && key !== ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault()
+      const previous = typeaheadRef.current
+      const now = Date.now()
+      const char = key.toLowerCase()
+      const within = now - previous.at < TYPEAHEAD_RESET_MS
+      // 连续按同一个字母（dd）：在候选之间循环，而不是拼成「dd」这种永远匹配不到的词
+      const repeat =
+        within && previous.buffer.length > 0 && [...previous.buffer].every((item) => item === char)
+      const buffer = within ? previous.buffer + char : char
+      typeaheadRef.current = { buffer, at: now }
+      const index = findTypeahead(repeat ? char : buffer, repeat ? active + 1 : 0)
+      if (index >= 0) setActiveIndex(index)
       return
     }
 

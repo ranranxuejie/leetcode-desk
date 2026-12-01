@@ -1,4 +1,4 @@
-﻿import {
+import {
   createContext,
   useCallback,
   useContext,
@@ -130,7 +130,9 @@ function defaultData(): ProgressData {
     daily: {},
     plans: {},
     readDocs: [],
-    settings: { dailyGoal: 3, motion: 'full' },
+    // 默认「克制」：只保留转场 / 滚动触发 / 数字滚动这类功能性动效。
+    // 光标拖尾、指针聚光、倾斜卡片、按钮涟漪这些装饰性动效要用户自己去设置里打开。
+    settings: { dailyGoal: 3, motion: 'calm' },
   }
 }
 
@@ -189,7 +191,7 @@ interface ProgressApi {
   saveCases: (no: string, cases: TestCase[]) => void
   recordOpen: (no: string) => void
   recordRun: (no: string, passed: boolean | null, ms: number) => void
-  recordReview: (no: string, result: 'pass' | 'fail') => void
+  recordReview: (no: string, result: 'pass' | 'fail', again?: boolean) => void
   recordReveal: (no: string) => void
   setRating: (no: string, rating: Rating) => void
   addTime: (no: string, seconds: number) => void
@@ -383,7 +385,7 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const recordReview = useCallback(
-    (no: string, result: 'pass' | 'fail') => {
+    (no: string, result: 'pass' | 'fail', again = false) => {
       setData((prev) => {
         const current = prev.problems[no] ?? emptyProblem()
         return {
@@ -393,7 +395,10 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
             [no]: {
               ...current,
               wrong: result === 'fail',
-              reviews: [...current.reviews, { at: Date.now(), result }],
+              reviews: [
+                ...current.reviews,
+                { at: Date.now(), result, ...(again && result === 'fail' ? { again: true } : {}) },
+              ],
             },
           },
         }

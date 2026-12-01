@@ -417,11 +417,12 @@ const GRID_RADIUS = 120
 const GRID_PUSH = 15
 
 export function PointerFx() {
-  const level = useMotionLevel()
-  return level === 'full' ? <PointerLayer /> : null
+    // unslop：自定义光标、指针聚光、卡片倾斜、按钮磁吸都是「跟着鼠标动」的装饰，
+  // 不解释任何信息，还会盖住真实光标。整层停用，动效档位只影响转场/数字/揭示。
+  return null
 }
 
-function PointerLayer() {
+export function PointerLayer() {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const dotRef = useRef<HTMLDivElement | null>(null)
   const ringRef = useRef<HTMLDivElement | null>(null)

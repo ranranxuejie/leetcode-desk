@@ -260,6 +260,11 @@ internal sealed class ShellForm : Form
 {
     private const int WM_NCHITTEST = 0x0084;
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_NCCALCSIZE = 0x0083;
+    private const int WM_SYSCOMMAND = 0x0112;
+    private const int WM_EXITSIZEMOVE = 0x0232;
+    private const int SC_MAXIMIZE = 0xF030;
+    private const int SC_RESTORE = 0xF120;
     private const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
     private const int HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17, HTCAPTION = 2;
     private const int RESIZE_EDGE = 6;
@@ -276,6 +281,14 @@ internal sealed class ShellForm : Form
     /// <summary>是否处于 F11 真全屏（客户区铺满整块屏幕）</summary>
     private bool _fullscreen;
     private Rectangle _restoreBounds;
+    /// <summary>最大化之前那一份「正常尺寸」。WinForms 还原时会多补一圈不存在的缩放边框，
+    /// 不自己记的话每次最大化→还原窗口就长 20px（实测 1720 → 1740 → 1760…）。</summary>
+    private Rectangle _normalBounds;
+    private FormWindowState _lastState = FormWindowState.Normal;
+    /// <summary>正在用 SetWindowPos 纠正尺寸（避免 OnResize 递归记录）</summary>
+    private bool _restoring;
+    /// <summary>已经排了一轮「还原后写回尺寸」，避免重复排</summary>
+    private bool _pendingRestore;
 
     public ShellForm(string here, string payload)
     {
@@ -299,7 +312,12 @@ internal sealed class ShellForm : Form
         Controls.Add(_view);
 
         Load += async (s, e) => await InitAsync();
-        Shown += (s, e) => ApplyFramePolish();
+        Shown += (s, e) =>
+        {
+            ApplyFramePolish();
+            // 记下初始的「正常尺寸」：之后最大化/还原都回到这里
+            _normalBounds = Bounds;
+        };
         Resize += (s, e) => PostMaximizedState();
     }
 
@@ -473,12 +491,9 @@ internal sealed class ShellForm : Form
             if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
             var screen = Screen.FromHandle(Handle);
             var b = screen.Bounds;
-            // 同样要把边框厚度补上，否则四周会各留一条缝
-            Bounds = new Rectangle(
-                b.Left - FrameWidth,
-                b.Top - FrameHeight,
-                b.Width + FrameWidth * 2,
-                b.Height + FrameHeight * 2);
+            // 客户区已经铺满整窗（WM_NCCALCSIZE 返回 0），所以直接用屏幕矩形，
+            // 不能再补缩放边框厚度，否则四周会各多出一截跑到屏幕外。
+            Bounds = new Rectangle(b.Left, b.Top, b.Width, b.Height);
             _fullscreen = true;
         }
         else
@@ -492,6 +507,37 @@ internal sealed class ShellForm : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        /**
+         * 最大化 / 还原时维护「正常尺寸」。
+         *
+         * WinForms 在「客户区 = 整窗」的窗口上还原时会按缩放边框再加一圈（现在并不存在的
+         * 10px），不自己纠正的话每次最大化→还原窗口都会长大 20px（实测 1680 → 1700 → 1720…）。
+         * 平时（Normal 状态）持续记录尺寸；检测到 Maximized → Normal 的切换时，用记录值写回。
+         */
+        var state = WindowState;
+        if (!_fullscreen && !_restoring)
+        {
+            if (state == FormWindowState.Normal && _lastState == FormWindowState.Maximized)
+            {
+                // WinForms 的还原是「先设成正常尺寸、再补一圈边框」，同一轮里改会被它覆盖，
+                // 所以排到消息循环下一轮再写回（见 RestoreNormalBounds 的注释）。
+                if (!_pendingRestore)
+                {
+                    _pendingRestore = true;
+                    var target = _normalBounds;
+                    BeginInvoke(new Action(() =>
+                    {
+                        _pendingRestore = false;
+                        if (WindowState == FormWindowState.Normal && !_fullscreen) ApplyNormalBounds(target);
+                    }));
+                }
+            }
+            else if (state == FormWindowState.Normal && !_pendingRestore)
+            {
+                _normalBounds = Bounds;
+            }
+        }
+        _lastState = state;
         // 最大化/还原时 DWM 的圆角要跟着关掉（全屏圆角会露出桌面）
         try
         {
@@ -516,9 +562,34 @@ internal sealed class ShellForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        /**
+         * 客户区铺满整个窗口。
+         *
+         * WS_THICKFRAME 是「能用边缘拖拽缩放 / 拖到屏幕边缘能分屏」的前提，但它会在窗口
+         * 四周留一圈约 10px 的**非客户区**，那圈由系统按默认颜色画：浅色主题下是白的、
+         * 深色主题下是黑的 —— 就是用户看到的「界面最顶端一条小白条 / 小黑条」。
+         *
+         * 返回 0 让客户区覆盖整窗，那圈就没了；缩放和分屏仍然靠 WS_THICKFRAME +
+         * 下面的 WM_NCHITTEST 边缘命中，行为不变。
+         *
+         * 最大化 / F11 全屏时不再需要在这里补厚度：WM_GETMINMAXINFO 与 ToggleFullscreen
+         * 直接把窗口矩形设成工作区 / 屏幕大小，客户区 = 窗口 = 工作区，正好铺满。
+         */
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
         if (m.Msg == WM_NCHITTEST)
         {
             base.WndProc(ref m);
+            // 最大化 / 全屏时不该再拖边缘缩放（Windows 会把它当成「取消最大化」）
+            if (WindowState == FormWindowState.Maximized || _fullscreen)
+            {
+                if ((int)m.Result == 1 /* HTCLIENT */) m.Result = (IntPtr)1;
+                return;
+            }
             if ((int)m.Result == 1 /* HTCLIENT */)
             {
                 Point p = PointToClient(new Point(
@@ -542,17 +613,14 @@ internal sealed class ShellForm : Form
 
         if (m.Msg == WM_GETMINMAXINFO)
         {
-            // 无边框窗口 + WS_THICKFRAME 时，窗口矩形包含一圈「缩放边框」（非客户区）。
-            // 直接把 ptMaxSize 设成工作区，客户区就比工作区小一圈 —— 表现就是最大化后
-            // 右侧和下侧各留一条缝。这里把边框厚度补进去，让**客户区**正好等于工作区。
+            // 客户区已经铺满整窗（见 WM_NCCALCSIZE），所以最大化时窗口矩形要**正好**等于
+            // 工作区：再补缩放边框厚度的话，客户区会比工作区大一圈，右侧和下侧的内容被裁掉。
             var info = (MINMAXINFO)Marshal.PtrToStructure(m.LParam, typeof(MINMAXINFO));
             var area = Screen.FromHandle(Handle).WorkingArea;
-            int fw = FrameWidth;
-            int fh = FrameHeight;
-            info.ptMaxPosition.X = area.Left - fw;
-            info.ptMaxPosition.Y = area.Top - fh;
-            info.ptMaxSize.X = area.Width + fw * 2;
-            info.ptMaxSize.Y = area.Height + fh * 2;
+            info.ptMaxPosition.X = area.Left;
+            info.ptMaxPosition.Y = area.Top;
+            info.ptMaxSize.X = area.Width;
+            info.ptMaxSize.Y = area.Height;
             Marshal.StructureToPtr(info, m.LParam, true);
         }
 
@@ -603,6 +671,35 @@ internal sealed class ShellForm : Form
         }
     }
 
+    /// <summary>
+    /// 还原到最大化之前的大小。
+    /// WinForms 在「客户区 = 整窗」的窗口上还原时会按缩放边框再加一圈（现在并不存在的
+    /// 10px），所以这里绕开 WinForms 的换算，直接用 SetWindowPos 把窗口矩形写回去。
+    /// 不这么做的话每次最大化→还原窗口都会长大 20px（实测 1680 → 1700 → 1720…）。
+    /// 调用时机必须在 WinForms 完成还原之后（BeginInvoke 排到下一轮），否则会被它覆盖。
+    /// </summary>
+    private void ApplyNormalBounds(Rectangle target)
+    {
+        if (target.Width < 320 || target.Height < 240) return;
+        _restoring = true;
+        try
+        {
+            SetWindowPos(
+                Handle,
+                IntPtr.Zero,
+                target.Left,
+                target.Top,
+                target.Width,
+                target.Height,
+                SWP_NOZORDER | SWP_NOACTIVATE);
+            _normalBounds = target;
+        }
+        finally
+        {
+            _restoring = false;
+        }
+    }
+
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
@@ -613,6 +710,19 @@ internal sealed class ShellForm : Form
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    /// <summary>WM_NCCALCSIZE 的参数：rgrc[0] 是「建议的客户区矩形」，改它就能改客户区大小。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NCCALCSIZE_PARAMS
+    {
+        public RECT rgrc0;
+        public RECT rgrc1;
+        public RECT rgrc2;
+        public IntPtr lppos;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MINMAXINFO
@@ -626,6 +736,13 @@ internal sealed class ShellForm : Form
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();

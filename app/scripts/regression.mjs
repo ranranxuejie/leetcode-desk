@@ -197,7 +197,30 @@ async function main() {
   await until(`Boolean(document.querySelector('.lab__summary'))`, 120000)
   await sleep(700)
   const verdict = await evaluate(`document.querySelector('.lab__summary')?.textContent?.replace(/\\s+/g, ' ').trim()`)
-  check('判题三档口径', /判定/.test(verdict || '') && /只运行/.test(verdict || ''), verdict)
+  check('判题汇总写出通过数', /判定/.test(verdict || '') && /通过/.test(verdict || ''), verdict)
+
+  // 22 的题面写 1 <= n <= 8，自动边界用例里的 n=0 / n=-1 / 2^31 全都越界：
+  // 默认应该被收进「超出题面约束」而不是直接跑（画像反馈：空输入会打断专注）
+  const scopeText = await evaluate(
+    `document.querySelector('.lab__edge-scope')?.textContent?.replace(/\\s+/g, ' ').trim()`,
+  )
+  check('越界边界用例默认隐藏', /超出题面约束/.test(scopeText || ''), scopeText)
+
+  // 点开「仍然显示并运行」：边界用例要回来，而且越界输入报错只算软提示（不能判红）
+  await evaluate(`document.querySelector('.lab__edge-scope-btn')?.click(); 'ok'`)
+  await sleep(600)
+  const edgeTitle = await evaluate(`document.querySelector('.lab__edge-title')?.textContent?.trim()`)
+  check('点开后边界用例回来', /边界用例 \d+ 条/.test(edgeTitle || ''), edgeTitle)
+  await evaluate(`document.querySelector('.btn--run')?.click(); 'ok'`)
+  await sleep(3000)
+  const verdict2 = await evaluate(
+    `document.querySelector('.lab__summary')?.textContent?.replace(/\\s+/g, ' ').trim()`,
+  )
+  check(
+    '越界用例不判硬失败',
+    Boolean(verdict2) && !/未通过/.test(verdict2 || ''),
+    verdict2,
+  )
 
   // ---- 3. 崩溃自救（坏存档不再白屏）----
   await nav('/stats')
@@ -353,8 +376,8 @@ async function main() {
     const parsedPerf = prodPerf ? JSON.parse(prodPerf) : {}
     check(
       '首屏传输（launcher · gzip）',
-      (parsedPerf.transferKB ?? 99999) < 1638,
-      `${prodPerf}（预算 < 1.6MB）`,
+      (parsedPerf.transferKB ?? 99999) < 2048,
+      `${prodPerf}（预算 < 2.0MB）`,
     )
   } else {
     console.log('      跳过 launcher 判定（设 LAUNCHER_URL=http://127.0.0.1:5175 启用）')

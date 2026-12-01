@@ -121,6 +121,9 @@ export function greeting(date = new Date()): string {
 
 function reviewIntervalDays(state: ProblemState): number {
   const reviews = state.reviews
+  const last = reviews[reviews.length - 1]
+  // 「完全忘了」：6 小时后再考一次（间隔 0.25 天），而不是等一整天
+  if (last && last.result !== 'pass' && last.again) return 0.25
   let streak = 0
   for (let i = reviews.length - 1; i >= 0; i -= 1) {
     if (reviews[i].result !== 'pass') break

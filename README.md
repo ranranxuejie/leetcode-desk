@@ -41,9 +41,16 @@
 
 到 [Releases](https://github.com/ranranxuejie/leetcode-desk/releases/latest) 下载 `LeetCode-Desk-Setup-*.exe`，双击安装。装到当前用户目录，不用管理员权限，卸载保留进度。
 
-**AI 功能要一个 Key**（自己申请，几块钱能用很久）：设置 → AI 解析 → 粘进去 → 保存并验证。Key 只存在本机 `%LOCALAPPDATA%\LeetCode训练台\deepseek.key`，前端拿不到完整内容。
+**AI 跑在哪**：默认接**同济大模型平台**（`agi.tongji.edu.cn`，校内免费，OpenAI 兼容），所以**要连校园网或校园 VPN**。不在校内就把 `app/.env.local` 里的 `AGI_BASE_URL` / `AGI_API_KEY` 换成 DeepSeek 官方。
 
-申请地址：https://platform.deepseek.com/api_keys
+设置 → AI 解析 → 粘 Key → 保存并验证。Key 只存在本机 `%LOCALAPPDATA%\LeetCode训练台\deepseek.key`，前端拿不到完整内容。设置页会显示当前平台和模型名。
+
+| 平台 | 需要什么 |
+| --- | --- |
+| 同济大模型平台（默认） | 校园网 / 校园 VPN；模型 `DeepSeek-V4.1-Flash`，校内免费 |
+| DeepSeek 官方 | 一个 API Key（<https://platform.deepseek.com/api_keys>，几块钱能用很久） |
+
+> 报 403「连不上同济大模型平台」= 没连校园网/VPN，连上再试。
 
 > 克隆源码跑的话：`launcher\fetch-webview2.ps1` 拉依赖 → `build.ps1` 编译；`data/` 里的题面缓存和参考解不入库，用 `tools/fetch_full_bank.py` 重新抓。
 

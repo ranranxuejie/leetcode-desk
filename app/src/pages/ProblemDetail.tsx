@@ -5,12 +5,13 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
   ExternalLink,
-  Flame,
+  PenLine,
   Play,
   RotateCcw,
   X,
@@ -32,7 +33,9 @@ import type { CodeLabHandle } from '../components/CodeLab'
 import { Analysis } from '../components/Analysis'
 import { buildAutoAnalysis, buildProblemAnalysis } from '../lib/analysis'
 import { caseCall } from '../lib/cases'
-import { resolveSignature } from '../lib/starter'
+import { resolveSignature, buildStarter } from '../lib/starter'
+import { loadNavNeighbors } from '../lib/nav-order'
+import type { NavNeighbors } from '../lib/nav-order'
 import { LevelBadge, TierBadge } from '../components/ui'
 import type { Problem, Status } from '../lib/types'
 import {
@@ -44,6 +47,7 @@ import {
   tutorialMarkdowns,
 } from '../lib/utils'
 import '../styles/analysis.css'
+import '../styles/closure.css'
 
 type DetailTab = 'statement' | 'analysis' | 'tutorial' | 'notes'
 
@@ -101,14 +105,13 @@ export function ProblemDetail() {
     )
   }
 
-  return (
-    <ProblemLoader
-      key={problem.no}
-      problem={problem}
-      prev={problems[problems.findIndex((p) => p.no === problem.no) - 1]}
-      next={problems[problems.findIndex((p) => p.no === problem.no) + 1]}
-    />
-  )
+  // 从题库列表进来时优先跟随「当前筛选集合」；否则回落到全量顺序（行为不变）
+  const nav = loadNavNeighbors(problem.no)
+  const fallbackIndex = problems.findIndex((p) => p.no === problem.no)
+  const prev = nav?.prev ? byNo.get(nav.prev) : problems[fallbackIndex - 1]
+  const next = nav?.next ? byNo.get(nav.next) : problems[fallbackIndex + 1]
+
+  return <ProblemLoader key={problem.no} problem={problem} prev={prev} next={next} nav={nav} />
 }
 
 /**
@@ -119,10 +122,12 @@ function ProblemLoader({
   problem,
   prev,
   next,
+  nav,
 }: {
   problem: Problem
   prev?: Problem
   next?: Problem
+  nav?: NavNeighbors | null
 }) {
   const { detail, loading } = useStatement(problem)
 
@@ -144,7 +149,7 @@ function ProblemLoader({
   }, [problem, detail])
 
   if (loading) return <DetailSkeleton problem={problem} />
-  return <ProblemWorkspace problem={full} prev={prev} next={next} />
+  return <ProblemWorkspace problem={full} prev={prev} next={next} nav={nav} />
 }
 
 /** 题面加载中的骨架：保留顶栏和左右两栏的轮廓，避免整页闪一下 */
@@ -192,10 +197,12 @@ function ProblemWorkspace({
   problem,
   prev,
   next,
+  nav,
 }: {
   problem: Problem
   prev?: Problem
   next?: Problem
+  nav?: NavNeighbors | null
 }) {
   const { byDoc, problems } = useData()
   const progress = useProgress()
@@ -233,6 +240,43 @@ function ProblemWorkspace({
   }, [guideOpen])
   const prefPctRef = useRef(prefPct)
   const [splitPct, setSplitPct] = useState(prefPct)
+
+  /**
+   * 收尾卡：全通过之后要有人接住用户。
+   * 画像实测（初学者）：抄完参考解 3/3 全绿、边界也全过，右上角仍写「未开始」，
+   * 页面一句话都不说 —— 这是「刷过」和「记录过」之间唯一的断点。
+   */
+  const [allPassed, setAllPassed] = useState(false)
+  const [closureHidden, setClosureHidden] = useState(false)
+  /** 当前编辑器里的代码是不是从「参考答案」载入的（抄答案要留痕） */
+  const [refLoaded, setRefLoaded] = useState(false)
+  /** Ctrl+S 提交：先跑一遍，跑过就标记已掌握 */
+  const submitPending = useRef(false)
+  /**
+   * 复习会话里点「重做这道题」进来的：给一条「回到复习 · 第 N/M 道」的条。
+   * 没有它，用户在题目页做完只能靠浏览器后退回去（初学者画像 R2 实测）。
+   */
+  const [reviewSession, setReviewSession] = useState<{ index: number; total: number } | null>(null)
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('lc.review.session')
+      if (!raw) return
+      const parsed = JSON.parse(raw) as { list?: unknown; index?: number }
+      if (!Array.isArray(parsed.list)) return
+      const at = parsed.list.indexOf(problem.no)
+      if (at < 0) return
+      setReviewSession({ index: at + 1, total: parsed.list.length })
+    } catch {
+      // 队列坏了就当没有会话，不影响做题
+    }
+  }, [problem.no])
+  const solvedCount = useMemo(
+    () => Object.values(progress.data.problems).filter((item) => item.status === 'done').length,
+    [progress.data.problems],
+  )
+  // 老用户不该每次进题都看「第一次刷题？三步走」：刷过 20 道或读过教程就收起来
+  const guideVisible =
+    guideOpen && solvedCount < 20 && progress.data.readDocs.length === 0
 
   // 只夹显示值、不写回 localStorage；resize 节流到 rAF，窗口拖拽时每帧最多算一次
   useLayoutEffect(() => {
@@ -393,6 +437,43 @@ function ProblemWorkspace({
       return
     }
     lab.loadCode(code)
+    // 抄答案要留痕：角标 + 自评默认「看懂了」（明天错题本会考默写）
+    setRefLoaded(true)
+    if (!state.selfRating) progress.setRating(problem.no, 'read')
+    toast('已载入参考解 · 明天错题本会考你默写', 'default')
+  }
+
+  /** 收尾动作：全通过之后把「我到底算不算会了」这个问号关掉 */
+  const nextInPlan = () => {
+    const plan = progress.todayPlan
+    const currentIndex = plan.indexOf(problem.no)
+    if (currentIndex >= 0 && currentIndex < plan.length - 1) return plan[currentIndex + 1]
+    return plan.find((no) => progress.data.problems[no]?.status !== 'done') ?? next?.no ?? null
+  }
+
+  const markMastered = () => {
+    progress.setStatus(problem.no, 'done')
+    setClosureHidden(true)
+    toast('已标记为已掌握', 'success')
+  }
+
+  /** 默写一遍：清回模板、清掉上一轮结果、焦点送回编辑器 —— 抄过答案的人最需要的下一步 */
+  const recite = () => {
+    const lab = labRef.current
+    if (!lab) return
+    lab.loadCode(buildStarter(problem, markdowns))
+    lab.resetRun()
+    lab.focusEditor()
+    setRefLoaded(false)
+    setAllPassed(false)
+    setClosureHidden(true)
+    toast('已清回模板 · 合上答案，自己写一遍', 'default')
+  }
+
+  const goNext = () => {
+    const target = nextInPlan()
+    if (target) navigate(`/problems/${target}`)
+    else toast('今日计划里的题都做完了')
   }
 
   /** 目录跳转：切到精讲 Tab，必要时先切到含该小节的章节，再滚动过去 */
@@ -445,6 +526,95 @@ function ProblemWorkspace({
     }
   }
 
+  /** 代码台跑完一次后的收尾：全通过 → 出收尾卡；Ctrl+S 提交 → 通过就标记已掌握 */
+  const handleRun = (passed: boolean) => {
+    setAllPassed(passed)
+    if (passed) {
+      setClosureHidden(false)
+      if (submitPending.current) {
+        submitPending.current = false
+        progress.setStatus(problem.no, 'done')
+        toast('已提交 · 这题标记为已掌握', 'success')
+      }
+      return
+    }
+    if (submitPending.current) {
+      submitPending.current = false
+      toast('还有用例没过，先看看失败原因', 'error')
+    }
+  }
+
+  /**
+   * 题目页键盘：
+   * - `Ctrl/⌘ + S` 提交（先跑用例，全过才记已掌握）
+   * - `n` / `p` 下一题 / 上一题
+   * 输入框、终端、弹层里一律让位；CodeLab 自己的 Ctrl+Enter 不受影响。
+   */
+  useEffect(() => {
+    const typing = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null
+      if (!el) return false
+      return (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable ||
+        Boolean(el.closest('.cm-editor, .terminal, .terminal__input'))
+      )
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (document.querySelector('.modal-backdrop, .palette-backdrop, .shortcuts-backdrop')) return
+      // Esc 从编辑器里退出来：编辑器默认自动聚焦，不退出去的话 n/p/? 都会被当成输入字符。
+      // 搜索面板开着时先让 CodeMirror 自己关面板，不要抢。
+      if (event.key === 'Escape') {
+        const active = document.activeElement as HTMLElement | null
+        if (active?.closest('.cm-editor') && !document.querySelector('.cm-search')) {
+          active.blur()
+        }
+        return
+      }
+      const mod = event.metaKey || event.ctrlKey
+      if (mod && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        if (state.status === 'done') {
+          toast('这题已经是「已掌握」了')
+          return
+        }
+        // 抄答案的硬拦截：编辑器里是载入的参考解时，Ctrl+S 不能直接记「已掌握」——
+        // 否则收尾卡和「明天考你默写」全被一次按键绕过去（初学者画像 R2 实测）。
+        if (refLoaded) {
+          toast('这是参考解，先点「默写一遍」自己写出来再提交', 'error')
+          return
+        }
+        submitPending.current = true
+        toast('提交中：先跑一遍用例…')
+        labRef.current?.run()
+        return
+      }
+      if (mod || event.altKey) {
+        // Alt+← / Alt+→：编辑器里也能用（编辑器默认自动聚焦，n/p 会被当成输入字符）
+        if (event.altKey && !mod && event.key === 'ArrowRight' && next) {
+          event.preventDefault()
+          navigate(`/problems/${next.no}`)
+        } else if (event.altKey && !mod && event.key === 'ArrowLeft' && prev) {
+          event.preventDefault()
+          navigate(`/problems/${prev.no}`)
+        }
+        return
+      }
+      if (typing(event.target)) return
+      if (event.key === 'n' && next) {
+        event.preventDefault()
+        navigate(`/problems/${next.no}`)
+      } else if (event.key === 'p' && prev) {
+        event.preventDefault()
+        navigate(`/problems/${prev.no}`)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate, next, prev, refLoaded, state.status, toast])
+
   return (
     <div className="detail">
       <div className="detail__bar">
@@ -460,6 +630,11 @@ function ProblemWorkspace({
           {state.wrong ? (
             <span className="badge" data-tier="P0">
               错题
+            </span>
+          ) : null}
+          {refLoaded ? (
+            <span className="badge" data-tier="P1" title="当前代码来自参考答案：明天错题本会考你默写">
+              参考解
             </span>
           ) : null}
         </div>
@@ -496,11 +671,26 @@ function ProblemWorkspace({
               <ExternalLink />
             </a>
           ) : null}
+          {/* 当前筛选集合的位置：告诉用户「下一题」不会跳出这批结果 */}
+          {nav ? (
+            <span
+              className="detail__nav-pos mono"
+              title={`下一题 / 上一题跟随当前筛选：${nav.label}（第 ${nav.index} / ${nav.total} 道）`}
+            >
+              {nav.label} · {nav.index}/{nav.total}
+            </span>
+          ) : null}
           <button
             className="icon-btn"
             disabled={!prev}
             onClick={() => prev && navigate(`/problems/${prev.no}`)}
-            title={prev ? `上一题：${prev.title}` : '已经是第一题'}
+            title={
+              prev
+                ? `上一题：${prev.title}${nav ? `（当前筛选 ${nav.label}）` : ''}`
+                : nav
+                  ? '当前筛选里的第一道'
+                  : '已经是第一题'
+            }
           >
             <ChevronLeft />
           </button>
@@ -508,12 +698,29 @@ function ProblemWorkspace({
             className="icon-btn"
             disabled={!next}
             onClick={() => next && navigate(`/problems/${next.no}`)}
-            title={next ? `下一题：${next.title}` : '已经是最后一题'}
+            title={
+              next
+                ? `下一题：${next.title}${nav ? `（当前筛选 ${nav.label}）` : ''}`
+                : nav
+                  ? '当前筛选里已经到最后一道'
+                  : '已经是最后一题'
+            }
           >
             <ChevronRight />
           </button>
         </div>
       </div>
+
+      {reviewSession ? (
+        <div className="review-return">
+          <span className="review-return__text">
+            复习会话 · 第 {reviewSession.index} / {reviewSession.total} 道
+          </span>
+          <button className="btn btn--sm" onClick={() => navigate('/review')}>
+            回到复习
+          </button>
+        </div>
+      ) : null}
 
       <div
         className="detail__body"
@@ -522,7 +729,6 @@ function ProblemWorkspace({
       >
         <div className="detail__left">
           <div className="detail__head">
-            <div className="detail__no">LEETCODE · {problem.no}</div>
             {/* 和题库列表共享同一个转场名：点题时标题从行里飞过来 */}
             <h1 className="detail__title" style={{ viewTransitionName: 'problem-title' }}>
               {problem.title}
@@ -531,7 +737,7 @@ function ProblemWorkspace({
                   className="hot-badge"
                   title={`LeetCode 热题 100${problem.hot100Group ? ` · ${problem.hot100Group}` : ''}`}
                 >
-                  <Flame /> HOT
+                  HOT
                 </span>
               ) : null}
             </h1>
@@ -595,8 +801,9 @@ function ProblemWorkspace({
             </div>
           </div>
 
-          {/* 第一次进题目页给一次三步提示：显示即落盘标记，刷新不会重播 */}
-          {guideOpen ? (
+          {/* 第一次进题目页给一次三步提示：显示即落盘标记，刷新不会重播；
+              刷过 20 道或读过教程的老用户不再显示（画像实测：714 题的人每次进题都被挡 160px） */}
+          {guideVisible ? (
             <div className="guide" role="status">
               <div className="guide__head">
                 <span className="guide__badge">第一次刷题？三步走</span>
@@ -840,7 +1047,6 @@ function ProblemWorkspace({
             <div className="detail__section">
               <div className="notes-head">
                 <div>
-                  <div className="eyebrow">Self review</div>
                   <div className="card__title">这题我到底会不会？</div>
                 </div>
                 <span className={cn('notes-head__state', saved && 'is-saved')}>
@@ -888,7 +1094,7 @@ function ProblemWorkspace({
               {/* 运行记录：每次点「运行」记一条（三态：通过 / 未通过 / 未判定）。
                   下面的 Review history 是「复习记录」（间隔复习的通过 / 未通过），两块别混。 */}
               <div className="notes-history">
-                <div className="eyebrow notes-history__label">Run history · 提交记录</div>
+                <div className="eyebrow notes-history__label">提交记录</div>
                 {state.runs.length ? (
                   state.runs
                     .slice(-RUN_LIMIT)
@@ -929,7 +1135,7 @@ function ProblemWorkspace({
 
               {state.reviews.length ? (
                 <div className="notes-history">
-                  <div className="eyebrow notes-history__label">Review history · 复习记录</div>
+                  <div className="eyebrow notes-history__label">复习记录</div>
                   {state.reviews
                     .slice(-6)
                     .reverse()
@@ -961,7 +1167,46 @@ function ProblemWorkspace({
         />
 
         <div className="detail__right">
-          <CodeLab ref={labRef} problem={problem} />
+          {/* 收尾卡：全通过之后接住用户 —— 标记已掌握 / 默写一遍 / 下一题。
+              画像实测（初学者）：3/3 全绿、边界也全过，页面一句话都不说，状态仍写「未开始」。 */}
+          {allPassed && !closureHidden && state.status !== 'done' ? (
+            <div className="closure" role="status">
+              <div className="closure__text">
+                <strong>用例全过了</strong>
+                <span>
+                  {refLoaded
+                    ? '这题你载入了参考解 —— 明天错题本会考你默写，先标记「看懂了」。'
+                    : '确认一下：能独立写出来，就标记已掌握；想再稳一点，清空重写一遍。'}
+                </span>
+              </div>
+              <div className="closure__actions">
+                <button
+                  className={cn('btn btn--sm', refLoaded ? '' : 'btn--primary')}
+                  onClick={markMastered}
+                >
+                  <Check /> 标记已掌握
+                </button>
+                <button
+                  className={cn('btn btn--sm', refLoaded && 'btn--primary')}
+                  onClick={recite}
+                  title="清回模板，合上答案重写一遍"
+                >
+                  <PenLine /> 默写一遍
+                </button>
+                <button className="btn btn--sm" onClick={goNext}>
+                  下一题 <ArrowRight />
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label="收起收尾提示"
+                  onClick={() => setClosureHidden(true)}
+                >
+                  <X />
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <CodeLab ref={labRef} problem={problem} onRun={handleRun} />
         </div>
       </div>
     </div>

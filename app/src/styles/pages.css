@@ -269,7 +269,6 @@
 
 .stat__label {
   font-size: var(--fs-xs);
-  letter-spacing: var(--ls-wide);
   line-height: var(--lh-snug);
   color: var(--text-3);
 }
@@ -400,34 +399,13 @@
   position: relative;
   overflow: hidden;
   padding: var(--sp-5);
-  background: linear-gradient(158deg, var(--bg-surface-3), var(--bg-surface-2) 62%, var(--bg-surface));
+  background: var(--bg-surface-2);
   border: 1px solid var(--border-default);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1), var(--inset-top);
 }
 
-/* 两张装饰圆环：只给一点「仪表盘」的层次，不承载信息 */
-.continue-card::before {
-  content: '';
-  position: absolute;
-  right: -30px;
-  top: -50px;
-  width: 180px;
-  height: 180px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-pill);
-}
-
-.continue-card::after {
-  content: '';
-  position: absolute;
-  right: 10px;
-  top: -20px;
-  width: 120px;
-  height: 120px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-pill);
-}
+/* 这里原本挂着两个装饰圆环（180px / 120px，纯描边、不承载信息）。
+   unslop：不承载信息的装饰一律去掉，卡片的层次交给表面色和发丝线。 */
 
 .continue-card h3 {
   position: relative;
@@ -535,22 +513,15 @@
 .tier-bar span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  /* 进度条是「同一指标的四个切片」，不是四类数据：统一用中性灰阶，
+     强调色留给「待复习 14」这种真正要你看一眼的数字。 */
+  background: var(--text-3);
   border-radius: var(--r-pill);
   transition: width 0.8s var(--ease);
 }
 
-.tier-row:nth-child(2) .tier-bar span {
-  background: var(--accent-soft);
-}
-
-.tier-row:nth-child(3) .tier-bar span {
-  background: var(--success);
-}
-
-.tier-row:nth-child(4) .tier-bar span {
-  background: var(--info);
-}
+/* P0-P3 四条进度条原来分别是琥珀/浅琥珀/绿/蓝 —— 颜色不表达任何含义，
+   只是让界面看起来更「丰富」。同一类数据统一一个强调色。 */
 
 .tier-row__value {
   font-family: var(--font-data);
@@ -655,7 +626,6 @@
 .filter-label {
   margin-right: var(--sp-1);
   font-size: var(--fs-xs);
-  letter-spacing: var(--ls-wide);
   line-height: var(--lh-snug);
   color: var(--text-3);
   white-space: nowrap;
@@ -734,7 +704,6 @@
   padding: var(--sp-2);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
-  letter-spacing: var(--ls-wide);
   text-align: left;
   color: var(--text-3);
   border-bottom: 1px solid var(--border-strong);
@@ -826,7 +795,6 @@
   margin-right: var(--sp-2);
   padding: 1px var(--sp-2);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-caps);
   line-height: var(--lh-snug);
   color: var(--text-3);
   border: 1px solid var(--border-default);
@@ -850,7 +818,7 @@
 
 .group-row__count {
   float: right;
-  padding-top: 3px;
+  padding-top: 4px;
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
   color: var(--text-3);
@@ -1064,7 +1032,6 @@
 .detail__no {
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-caps);
   color: var(--text-3);
 }
 
@@ -1178,7 +1145,6 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   font-size: var(--fs-xs);
-  letter-spacing: var(--ls-wide);
   color: var(--text-3);
   background: var(--bg-surface-2);
   border-bottom: 1px solid var(--border-subtle);
@@ -1701,7 +1667,6 @@
 .doc-card__no {
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-caps);
   color: var(--accent-text);
 }
 
@@ -1783,8 +1748,6 @@
 .reader__toc-label {
   margin-bottom: var(--sp-2);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
   color: var(--text-3);
 }
 
@@ -1885,7 +1848,6 @@
   margin-bottom: var(--sp-1);
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-caps);
   color: var(--accent-text);
 }
 
@@ -2077,25 +2039,18 @@
    ========================================================================== */
 
 .filter-group--scope .chip {
-  gap: 5px;
+  gap: 4px;
 }
 
 /* Hot 100：只在 100 道题上出现，做成一个克制的小标签，别抢标题 */
 .hot-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  margin-left: 7px;
-  padding: 0 5px;
-  height: 15px;
+  margin-left: 8px;
   font-family: var(--font-data);
   font-size: var(--fs-2xs);
-  letter-spacing: 0.04em;
   line-height: 1;
-  color: var(--accent-text);
-  background: var(--accent-wash);
-  border: 1px solid var(--accent-line);
-  border-radius: var(--r-xs);
+  color: var(--text-3);
   vertical-align: 1px;
   white-space: nowrap;
 }
@@ -2293,7 +2248,6 @@
   background: var(--success-wash);
   color: var(--success-text);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-wide);
   white-space: nowrap;
 }
 
@@ -2330,6 +2284,22 @@
   white-space: nowrap;
 }
 
+/* 整行可点：点「先自己想 20 分钟再看」这句文字本身就能展开（画像实测踩过） */
+.an__ref-hint--btn {
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    color var(--t-base) var(--ease-out-quint),
+    border-color var(--t-base) var(--ease-out-quint);
+}
+
+.an__ref-hint--btn:hover,
+.an__ref-hint--btn:focus-visible {
+  color: var(--accent-text);
+  border-color: var(--accent-line);
+}
+
 .an__ref-foot {
   margin: var(--sp-2) 0 0;
   font-size: var(--fs-xs);
@@ -2360,9 +2330,7 @@
 .guide__badge {
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
-  letter-spacing: var(--ls-wide);
-  text-transform: uppercase;
-  color: var(--accent-text-soft);
+  color: var(--text-2);
 }
 
 .guide__close {
@@ -2443,4 +2411,21 @@
 .an__btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+/* 「下一题」跟随筛选：顶栏右侧显示「困难 · 动态规划 · 3/22」。
+   窄屏（<1280）只留位置，不给筛选词，免得把标题挤掉 */
+.detail__nav-pos {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+@media (max-width: 1280px) {
+  .detail__nav-pos {
+    max-width: 72px;
+  }
 }

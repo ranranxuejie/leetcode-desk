@@ -1,10 +1,10 @@
-﻿/**
+/**
  * 题目「解析」Tab：把教程里的零散小节重新排成一张「纸上算法实验室」的速览页。
  * 只负责展示与交互，取数据（buildProblemAnalysis）和 AI 请求（useAiAnalysis）都在 lib 里。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Check, Copy, Eraser, Loader2, Sparkles } from 'lucide-react'
+import { ArrowRight, Check, Copy, Eraser, Loader2 } from 'lucide-react'
 import { Markdown } from '../lib/markdown'
 import { useToast } from '../lib/toast'
 import { useAiAnalysis } from '../lib/ai-analysis'
@@ -182,7 +182,7 @@ export function Analysis({
         <section className="an__card an__card--hints">
           <div className="an__head">
             <div>
-              <span className="an__eyebrow">Hints</span>
+              <span className="an__eyebrow">官方提示</span>
               <h3 className="an__title">官方提示</h3>
             </div>
             <span className="an__note">来自力扣题面，点开前先自己想</span>
@@ -210,7 +210,16 @@ export function Analysis({
               <p className="an__ref-sub">{codeFromTutorial ? '来自配套精讲，未单独跑过校验' : '仅通过官方示例校验，不保证边界情况正确'}</p>
             </div>
             <div className="an__head-actions">
-              <span className="an__ref-hint">先自己想 20 分钟再看</span>
+              {/* 画像实测（初学者）：点「先自己想 20 分钟再看」这句文字没有任何反应 ——
+                  真正能展开的只有右边一个没有文字的「+」。整行做成按钮。 */}
+              <button
+                className="an__ref-hint an__ref-hint--btn"
+                onClick={() => toggleFold('reference')}
+                aria-expanded={isOpen('reference')}
+                title={isOpen('reference') ? '收起参考答案' : '展开参考答案'}
+              >
+                {isOpen('reference') ? '收起参考答案' : '先自己想 20 分钟再看'}
+              </button>
               <button
                 className="an__btn"
                 onClick={() => void copyReference()}
@@ -352,7 +361,7 @@ export function Analysis({
         <section className="an__card">
           <div className="an__head">
             <div>
-              <span className="an__eyebrow">Related</span>
+              <span className="an__eyebrow">同类题</span>
               <h3 className="an__title">同专题的相关题</h3>
             </div>
             <span className="an__note">同一专题、同一难度</span>
@@ -393,7 +402,7 @@ export function Analysis({
                   </button>
                 ) : null}
                 <button className="an__btn an__btn--accent" onClick={ai.generate}>
-                  <Sparkles /> {ai.text ? '重新生成' : '生成解析'}
+                  {ai.text ? '重新生成' : '生成解析'}
                 </button>
               </>
             )}
@@ -454,8 +463,10 @@ export function Analysis({
             <span className="an__note">点一条跳到「精讲」Tab 对应小节</span>
           </div>
           <ol className="an__toc-list">
-            {view.outline.map((block) => (
-              <li className="an__toc-item" data-level={block.level} key={block.id}>
+            {view.outline.map((block, index) => (
+              // 目录项按 id 做 key，但个别标题解析出来 id 是空串（无文字的标题），
+              // 两条空串就会触发 React 的 duplicate key 警告 —— 带上序号兜底。
+              <li className="an__toc-item" data-level={block.level} key={`${block.id || 'toc'}-${index}`}>
                 <button className="an__toc-link" onClick={() => onOpenTutorial(block.title)}>
                   <span className="an__toc-text">{block.title.replace(/^#+\s*/, '')}</span>
                   <ArrowRight className="an__toc-arrow" />

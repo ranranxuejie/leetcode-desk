@@ -42,11 +42,17 @@ const GROUPS: ShortcutGroup[] = [
     ],
   },
   {
-    title: '代码台',
+    title: '题目页',
     items: [
-      { label: '运行', keys: ['mod', 'Enter'] },
+      { label: '运行用例', keys: ['mod', 'Enter'] },
+      { label: '提交（全过才记已掌握）', keys: ['mod', 'S'] },
+      { label: '下一题 / 上一题', keys: ['Alt', '→', 'Alt', '←'] },
+      { label: '下一题 / 上一题（编辑器外）', keys: ['n', 'p'], either: true },
       { label: '聚焦终端', keys: ['mod', '`'] },
       { label: '清空终端', keys: ['Ctrl', 'L'] },
+      { label: '编辑器内搜索', keys: ['mod', 'F'] },
+      { label: '字号放大 / 缩小', keys: ['mod', '=', 'mod', '-'] },
+      { label: '字号复位', keys: ['mod', '0'] },
     ],
   },
 ]

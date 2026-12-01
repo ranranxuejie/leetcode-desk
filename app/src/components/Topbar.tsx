@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Moon, PanelLeftClose, PanelLeftOpen, Settings, Sun } from 'lucide-react'
+import { Keyboard, Moon, PanelLeftClose, PanelLeftOpen, Settings, Sun } from 'lucide-react'
 import { useData } from '../lib/data'
 import { modKey } from '../lib/platform'
 import { useProgress } from '../lib/progress'
@@ -10,10 +10,12 @@ import { SettingsModal } from './SettingsModal'
 
 export function Topbar({
   onOpenPalette,
+  onOpenShortcuts,
   sidebarIcon,
   onToggleSidebar,
 }: {
   onOpenPalette: () => void
+  onOpenShortcuts: () => void
   sidebarIcon: boolean
   onToggleSidebar: () => void
 }) {
@@ -115,6 +117,16 @@ export function Topbar({
         }
       >
         {theme.resolved === 'dark' ? <Sun /> : <Moon />}
+      </button>
+
+      {/* 快捷键入口：不记快捷键的人唯一能发现它们的方式是「看见一个按钮」（画像实测） */}
+      <button
+        className="icon-btn"
+        onClick={onOpenShortcuts}
+        aria-label="快捷键总览"
+        title="快捷键总览（?）"
+      >
+        <Keyboard />
       </button>
 
       <button
