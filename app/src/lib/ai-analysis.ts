@@ -243,11 +243,20 @@ async function describeError(res: Response): Promise<string> {
   } catch {
     body = ''
   }
-  if (res.status === 401) return 'API Key 无效（401）。去「设置 → AI 解析」检查一下 Key。'
-  if (res.status === 402) return 'DeepSeek 账户余额不足（402）。'
+  let apiMessage = ''
+  try {
+    apiMessage = String(JSON.parse(body)?.error?.message || '')
+  } catch {
+    apiMessage = ''
+  }
+  if (apiMessage && (res.status === 401 || res.status === 403 || res.status === 502)) {
+    return apiMessage
+  }
+  if (res.status === 401) return 'API Key 无效（401）。去「设置 → AI 解析与判题线路」检查。'
+  if (res.status === 402) return 'DeepSeek 官网账户余额不足（402）。'
   if (res.status === 429) return '请求太频繁（429），等几秒再试。'
   if (res.status === 404) return '代理没生效（404）。确认 npm run dev 是用最新的 vite.config.ts 启动的。'
-  return `请求失败（${res.status}）：${body.slice(0, 300) || '无响应体'}`
+  return `请求失败（${res.status}）：${(apiMessage || body).slice(0, 300) || '无响应体'}`
 }
 
 async function streamChat(
@@ -255,48 +264,100 @@ async function streamChat(
   onDelta: (text: string) => void,
   signal: AbortSignal,
 ): Promise<string> {
-  const res = await fetch('/api/deepseek/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: AI_MODEL,
-      messages,
-      stream: true,
-      temperature: 0.4,
-      max_tokens: 4096,
-    }),
-    signal,
-  })
-  if (!res.ok || !res.body) throw new Error(await describeError(res))
-
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let text = ''
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() ?? ''
-    for (const raw of lines) {
-      const line = raw.trim()
-      if (!line.startsWith('data:')) continue
-      const payload = line.slice(5).trim()
-      if (!payload || payload === '[DONE]') continue
-      try {
-        const json = JSON.parse(payload) as { choices?: Array<{ delta?: { content?: string } }> }
-        const delta = json.choices?.[0]?.delta?.content ?? ''
-        if (delta) {
-          text += delta
-          onDelta(delta)
-        }
-      } catch {
-        // 流里偶尔出现半行，跳过就好
-      }
-    }
+  // 与 ai.ts 的判题流一致：空闲超时 + 总超时 + 截断/空回复检测 + reasoning 不丢进度
+  const IDLE_MS = 90000
+  const TOTAL_MS = 360000
+  const MAX_TOKENS = 16384
+  const controller = new AbortController()
+  let timedOut: string | null = null
+  const onExternalAbort = () => controller.abort()
+  if (signal.aborted) controller.abort()
+  else signal.addEventListener('abort', onExternalAbort)
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => {
+      timedOut = `AI 超过 ${Math.round(IDLE_MS / 1000)} 秒没有返回新内容，已中断`
+      controller.abort()
+    }, IDLE_MS)
   }
-  return text
+  const totalTimer = setTimeout(() => {
+    timedOut = `AI 这次生成超过 ${Math.round(TOTAL_MS / 60000)} 分钟还没结束，已中断`
+    controller.abort()
+  }, TOTAL_MS)
+  const cleanup = () => {
+    if (idleTimer) clearTimeout(idleTimer)
+    clearTimeout(totalTimer)
+    signal.removeEventListener('abort', onExternalAbort)
+  }
+  armIdle()
+
+  try {
+    const res = await fetch('/api/deepseek/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: AI_MODEL,
+        messages,
+        stream: true,
+        temperature: 0.4,
+        max_tokens: MAX_TOKENS,
+      }),
+      signal: controller.signal,
+    })
+    if (!res.ok || !res.body) throw new Error(await describeError(res))
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let text = ''
+    let finishReason: string | null = null
+    let streamError: string | null = null
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      armIdle()
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const raw of lines) {
+        const line = raw.trim()
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (!payload || payload === '[DONE]') continue
+        try {
+          const json = JSON.parse(payload) as {
+            error?: { message?: string }
+            choices?: Array<{ finish_reason?: string | null; delta?: { content?: string } }>
+          }
+          if (json.error) {
+            streamError = String(json.error.message || '上游返回了错误')
+            continue
+          }
+          const choice = json.choices?.[0]
+          const delta = choice?.delta?.content ?? ''
+          if (delta) {
+            text += delta
+            onDelta(delta)
+          }
+          if (choice?.finish_reason) finishReason = String(choice.finish_reason)
+        } catch {
+          // 流里偶尔出现半行，跳过就好
+        }
+      }
+      if (streamError) break
+    }
+    if (streamError) throw new Error(streamError)
+    if (!text.trim()) throw new Error('AI 只回了思考过程、没有正文（输出上限被思考占满了），再点一次试试。')
+    if (finishReason === 'length') throw new Error('AI 的解析被长度上限截断了（输出没写完），可以再点一次重新生成。')
+    return text
+  } catch (err) {
+    if (timedOut) throw new Error(timedOut)
+    if ((err as Error)?.name === 'AbortError') throw err
+    throw err
+  } finally {
+    cleanup()
+  }
 }
 
 // ---------------------------------------------------------------- 对外动作

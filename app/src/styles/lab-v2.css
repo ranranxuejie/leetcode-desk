@@ -277,3 +277,325 @@
   color: var(--text-1);
   text-align: right;
 }
+
+
+/* ---------------------------------------------------------------- AI 判题：字体调节与提问突出 */
+
+.ai__actions {
+  flex-wrap: wrap;
+}
+
+.ai__font-ctrl {
+  display: inline-flex;
+  align-items: center;
+  height: var(--h-sm);
+  background: var(--bg-code-3);
+  border: 1px solid var(--border-code);
+  border-radius: var(--r-xs);
+  overflow: hidden;
+}
+
+.ai__font-btn,
+.ai__font-val {
+  height: 100%;
+  padding: 0 var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 0.16s var(--ease),
+    background 0.16s var(--ease);
+}
+
+.ai__font-val {
+  padding: 0 var(--sp-1);
+  border-left: 1px solid var(--border-code);
+  border-right: 1px solid var(--border-code);
+  color: var(--text-1);
+}
+
+.ai__font-btn:hover:not(:disabled),
+.ai__font-val:hover {
+  background: var(--bg-surface-2);
+  color: var(--text-1);
+}
+
+.ai__font-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ai__font-family {
+  min-width: var(--sp-7);
+}
+
+.ai__thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.ai__turn--user {
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--accent-wash);
+  border: 1px solid var(--accent-line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-sm);
+}
+
+.ai__turn--user:not(:first-child) {
+  margin-top: var(--sp-2);
+}
+
+.ai__turn-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--accent-text);
+}
+
+.ai__turn-head svg {
+  width: var(--sp-3);
+  height: var(--sp-3);
+  flex: none;
+}
+
+.ai__turn-no {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+  color: var(--accent-text-soft);
+}
+
+.ai__question {
+  font-family: var(--ai-font, var(--font-ui));
+  font-size: calc(var(--ai-fs, var(--fs-md)) * 1.14);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-normal);
+  color: var(--text-1);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.ai__turn--trigger {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--info-text);
+  background: var(--info-wash);
+  border: 1px solid var(--info-line);
+  border-radius: var(--r-sm);
+}
+
+.ai__turn--trigger svg {
+  width: var(--sp-3);
+  height: var(--sp-3);
+  flex: none;
+}
+
+.ai__turn--assistant {
+  display: flex;
+  flex-direction: column;
+}
+
+.ai__turn-role {
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--text-3);
+}
+
+.ai__turn-summary {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--border-code);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.ai__turn-summary-label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--text-3);
+}
+
+.modal__font-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.ai__provider {
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  border: 1px solid var(--border-code);
+  border-radius: var(--r-pill);
+  white-space: nowrap;
+}
+
+.ai__provider--official-fallback {
+  color: var(--info-text);
+  background: var(--info-wash);
+  border-color: var(--info-line);
+}
+
+/* ---------------------------------------------------------------- 用例 / 控制台 / 终端字号缩放 */
+
+.lab__cases-body {
+  font-size: var(--lab-cases-fs, var(--fs-sm));
+}
+
+.lab__cases-body .case__field,
+.lab__cases-body .case__name {
+  font-size: var(--lab-cases-fs, var(--fs-sm));
+  height: auto;
+  min-height: var(--h-sm);
+  padding-top: var(--sp-1);
+  padding-bottom: var(--sp-1);
+}
+
+.lab__cases-body .case__name {
+  min-height: var(--sp-5);
+}
+
+.lab__cases-body .case__label,
+.lab__cases-body .case__tag {
+  width: auto;
+  min-width: var(--sp-7);
+  white-space: nowrap;
+}
+
+.lab__cases-body .case__tag {
+  height: auto;
+  min-height: var(--sp-4);
+  padding: 0 var(--sp-1);
+}
+
+.lab__cases-body .case__result {
+  height: auto;
+  min-height: var(--sp-5);
+  padding: 2px var(--sp-2);
+}
+
+.lab__cases-body .case__actual,
+.lab__cases-body .lab__warn,
+.lab__cases-body .lab__edge-scope {
+  font-size: 0.94em;
+}
+
+.lab__cases-body .lab__edge-toggle {
+  font-size: 0.96em;
+  height: auto;
+  min-height: var(--h-sm);
+  padding-top: var(--sp-1);
+  padding-bottom: var(--sp-1);
+}
+
+.lab__cases-body .lab__verdict,
+.lab__cases-body .lab__untouched {
+  font-size: 0.9em;
+}
+
+.lab__cases-body .case__no,
+.lab__cases-body .case__label,
+.lab__cases-body .case__result,
+.lab__cases-body .case__tag,
+.lab__cases-body .case__reason,
+.lab__cases-body .case__warn,
+.lab__cases-body .lab__mine-head {
+  font-size: 0.88em;
+}
+
+.lab__console {
+  font-size: var(--lab-console-fs, var(--fs-sm));
+}
+
+.lab__console .console__summary {
+  font-size: 0.94em;
+}
+
+.lab__console .console__edge-toggle {
+  font-size: 0.92em;
+  height: auto;
+  min-height: var(--sp-5);
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.lab__console .console__tag,
+.lab__console .console__name,
+.lab__console .console__trace,
+.lab__console .trace__chip,
+.lab__console .trace__table thead th {
+  font-size: 0.86em;
+}
+
+.lab__console .lab__console-empty,
+.lab__console .trace,
+.lab__console .trace__io,
+.lab__console .trace__repr {
+  font-size: 1em;
+}
+
+.lab__console .trace__error,
+.lab__console .trace__table,
+.lab__console .trace__empty {
+  font-size: 0.92em;
+}
+
+.term {
+  font-size: var(--term-fs, var(--fs-sm));
+}
+
+.term .term__stream {
+  font-size: var(--term-fs, var(--fs-sm));
+}
+
+.term .term__prompt,
+.term .term__input,
+.term .term__example code,
+.term .term__empty-note {
+  font-size: 1em;
+}
+
+.term .term__empty-title {
+  font-size: 1.25em;
+}
+
+.term .term__line--info .term__text,
+.term .term__line--meta .term__text,
+.term .term__busy,
+.term .term__notice,
+.term .term__vars-empty,
+.term .term__vartable,
+.term .term__banner {
+  font-size: 0.9em;
+}
+
+.term .term__ms,
+.term .term__example span,
+.term .term__vars-head,
+.term .term__vartable th {
+  font-size: 0.82em;
+}
+
+@container (max-width: 520px) {
+  .lab__summary {
+    display: none;
+  }
+}

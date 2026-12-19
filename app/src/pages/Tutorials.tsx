@@ -129,7 +129,7 @@ export function Tutorials() {
 
       <div className="page-foot">
         <BookOpen style={{ width: 14, height: 14 }} />
-        建议顺序：先读 00–03 打底，再按第一册 A → B → C → D 刷 39 道核心题。
+        建议顺序：先读 00–05 打底（机考/笔试必看 05），再按第一册 A → B → C → D 刷 39 道核心题。
       </div>
     </div>
   )

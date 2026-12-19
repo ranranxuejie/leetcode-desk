@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""按 LeetCode 参数类型给全量题库生成「边界输入」用例。
+"""按 LeetCode 参数类型给全量题库生成「边界 + 复杂输入」用例。
 
 为什么需要：官方示例通常只有 2-4 条、而且是最常规的输入，导致「没处理边界的代码
 也能跑对」。这里按 metaData 里的形参类型，确定性地生成空数组 / 单元素 / 全相同 /
 极值这类真正能抓 bug 的输入。
 
+光有边界不够：空数组、单元素太容易被特判蒙对，不能证明「方法本身写对了」。
+所以每题再追加 4 条复杂用例（`lc_complex.py`）：10 / 20 个元素的数组、字符串、
+链表、二叉树、矩阵，形状从官方示例里推断（有序 / 去重 / 排列 / 0-1 矩阵 / BST），
+并按题面约束筛掉越界输入。
+
 输出：data/edge_cases.json
-    { "<题号>": [{ "call": "Solution().twoSum(nums=[], target=0)", "expected": "" }] }
+    { "<题号>": [
+        { "call": "Solution().twoSum(nums=[], target=0)", "expected": "" },
+        { "call": "Solution().twoSum(nums=[...10~20个...], target=...)", "expected": "", "complex": true }
+      ] }
 
 约定：
 - `call` 是能直接 eval 的 Python 表达式，形参名来自 metaData.params，方法名来自 metaData.name；
@@ -17,10 +25,13 @@
   `_build_nary_tree` / `_build_quad`，见下面的 PARAM_TYPE_OVERRIDES；
 - 只给「形参类型全都认识」的题生成，认不出的类型整题跳过 —— 瞎拼出来的实参只会
   让用户看到一屏 TypeError。
+- 复杂用例同样会按题面约束（长度 / 元素 / 标量）筛一遍；约束解析在
+  tools/lc_constraints.py（app/src/lib/constraints.ts 的 Python 版）。
 
 用法：
     python tools/gen_edge_cases.py            # 全量
     python tools/gen_edge_cases.py --limit 50 # 先试 50 道
+    python tools/gen_edge_cases.py --no-complex  # 只要原来的边界用例
 """
 from __future__ import annotations
 
@@ -33,6 +44,10 @@ import zlib
 from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import lc_complex  # noqa: E402
+from lc_constraints import parse_constraints  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -278,6 +293,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0, help="只处理前 N 道（调试用）")
     ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--no-complex", action="store_true", help="不追加复杂用例（只要边界）")
     args = ap.parse_args()
 
     raw_all = json.loads(SRC.read_text(encoding="utf-8-sig"))
@@ -313,6 +329,21 @@ def main() -> None:
                 reason = "unknown-type"
             skipped[reason] = skipped.get(reason, 0) + 1
             continue
+        if not args.no_complex:
+            html = raw.get("translatedContent") or raw.get("content") or ""
+            rules = parse_constraints(html, meta.get("params") or [])
+            try:
+                extra = lc_complex.build_complex_cases(str(no), meta, raw, rules)
+            except Exception as exc:  # noqa: BLE001 - 单题失败不能拖垮全量生成
+                extra = []
+                print(f"  ! complex {no}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            have = {item["call"] for item in cases}
+            for item in extra:
+                if item["call"] in have:
+                    continue
+                have.add(item["call"])
+                item["complex"] = True
+                cases.append(item)
         out[str(no)] = cases
         processed += 1
         if args.limit and processed >= args.limit:

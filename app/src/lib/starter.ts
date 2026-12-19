@@ -826,18 +826,18 @@ function oneLiner(problem: Problem, markdowns: string[]): string {
   return collapse(problem.title ?? '')
 }
 
-function headerLines(problem: Problem, markdowns: string[]): string[] {
+function headerLines(problem: Problem, markdowns: string[], examMode = false): string[] {
   const level = LEVEL_TEXT[problem.level] ?? ''
   const title = `${problem.no}. ${problem.title}${level ? `（${level}）` : ''}`
-  const lines = [`# ${title}`, `# 一句话：${oneLiner(problem, markdowns)}`]
-  const complexity = problem.complexity
-  if (complexity && (complexity.time || complexity.space)) {
-    const time = collapse(complexity.time ?? '')
-    const space = collapse(complexity.space ?? '')
-    const parts = [time ? `时间 ${time}` : '', space ? `空间 ${space}` : ''].filter(Boolean)
-    if (parts.length) lines.push(`# 最优：${parts.join(' · ')}`)
+  if (examMode) {
+    return [`# ${title}`]
   }
-  lines.push('# 提示：先想清楚输入 / 输出 / 边界，写完点「运行」，用示例用例自测。')
+  // 不在初始模板里剧透最优复杂度与解法提示，相关说明统一放在「解析」中查看
+  const lines = [
+    `# ${title}`,
+    `# 一句话：${oneLiner(problem, markdowns)}`,
+    '# 提示：先想清楚输入 / 输出 / 边界，写完点「运行」，用示例用例自测。',
+  ]
   return lines
 }
 
@@ -1050,10 +1050,10 @@ function needsFutureAnnotations(skeleton: Skeleton): boolean {
 }
 
 /** 用 LeetCode 官方模板拼初始代码：补 typing import、补节点类、补构造辅助函数。 */
-function starterFromSnippet(problem: Problem): string {
+function starterFromSnippet(problem: Problem, examMode = false): string {
   const code = (problem.starterCode ?? '').trim()
-  if (!code) return buildStarter(problem, [])
-  const lines: string[] = [...headerLines(problem, []), '']
+  if (!code) return buildStarter(problem, [], { examMode })
+  const lines: string[] = [...headerLines(problem, [], examMode), '']
 
   const needsList = /\bListNode\b/.test(code) && !/class ListNode\b/.test(code)
   const needsTree = /\bTreeNode\b/.test(code) && !/class TreeNode\b/.test(code)
@@ -1072,9 +1072,14 @@ function starterFromSnippet(problem: Problem): string {
 }
 
 /** 生成「初始代码」。必须可直接运行（无语法错误、无 NameError）。 */
-export function buildStarter(problem: Problem, markdowns: string[]): string {
+export function buildStarter(
+  problem: Problem,
+  markdowns: string[],
+  options?: { examMode?: boolean },
+): string {
+  const examMode = Boolean(options?.examMode)
   try {
-    return assembleStarter(problem, markdowns)
+    return assembleStarter(problem, markdowns, examMode)
   } catch {
     // 极端脏数据下也要给一份能编译的模板，不能把代码编辑器卡死
     return [
@@ -1088,16 +1093,16 @@ export function buildStarter(problem: Problem, markdowns: string[]): string {
   }
 }
 
-function assembleStarter(problem: Problem, markdowns: string[]): string {
+function assembleStarter(problem: Problem, markdowns: string[], examMode = false): string {
   const md = normalizeMarkdowns(markdowns)
   // 全量题库的题没有精讲 markdown，但抓到了 LeetCode 官方的 python3 模板 —— 它是最准的签名，
   // 直接拿来当初始代码，只按需要补 ListNode / TreeNode 和构造辅助函数。
   if (problem.starterCode && !md.length) {
-    return starterFromSnippet(problem)
+    return starterFromSnippet(problem, examMode)
   }
   const skeleton = resolveSkeleton(problem, md)
   const signature = skeleton.signature
-  const lines: string[] = [...headerLines(problem, md), '']
+  const lines: string[] = [...headerLines(problem, md, examMode), '']
 
   const future = needsFutureAnnotations(skeleton)
   if (future) lines.push('from __future__ import annotations')

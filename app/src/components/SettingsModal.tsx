@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Download, RotateCcw, Upload, X } from 'lucide-react'
 import { useData } from '../lib/data'
-import { clearKey, fetchKeyStatus, saveKey, testKey, type KeyStatus } from '../lib/ai-key'
+import {
+  clearKey,
+  fetchKeyStatus,
+  saveKey,
+  setProviderMode,
+  testKey,
+  type AiProviderMode,
+  type KeyStatus,
+} from '../lib/ai-key'
 import { loadUiNumber, saveUiNumber } from '../lib/ui'
 import {
   EDITOR_FONT_DEFAULT,
@@ -11,12 +19,43 @@ import {
   readEditorFont,
   writeEditorFont,
 } from './CodeLab'
+import {
+  AI_FONT_DEFAULT,
+  AI_FONT_EVENT,
+  AI_FONT_FAMILY_EVENT,
+  AI_FONT_FAMILY_OPTIONS,
+  AI_FONT_MAX,
+  AI_FONT_MIN,
+  readAiFont,
+  readAiFontFamily,
+  writeAiFont,
+  writeAiFontFamily,
+  type AiFontFamily,
+} from '../lib/ai'
 import { useFocusTrap } from '../lib/focus'
 import { useProgress } from '../lib/progress'
 import { setThemeMode, useThemeState, type ThemeMode } from '../lib/theme'
 import { useToast } from '../lib/toast'
 import { cn, todayKey } from '../lib/utils'
 import type { MotionLevel } from '../lib/types'
+
+const PROVIDER_MODE_OPTIONS: { value: AiProviderMode; label: string; hint: string }[] = [
+  {
+    value: 'auto',
+    label: '自动切换',
+    hint: '优先用同济校内平台；连不上校园 VPN 时自动改用 DeepSeek 官网 API',
+  },
+  {
+    value: 'tongji',
+    label: '仅同济 VPN',
+    hint: '只走同济校内平台（需要校园网或校园 VPN）',
+  },
+  {
+    value: 'official',
+    label: '仅 DeepSeek 官网',
+    hint: '直连 DeepSeek 官方接口（api.deepseek.com），无需校园 VPN',
+  },
+]
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; hint: string }[] = [
   {
@@ -65,6 +104,9 @@ export function SettingsModal({
   const [lastExport, setLastExport] = useState(() => loadUiNumber('lastExport', 0))
   /** 编辑器字号：和代码台共用 lc.ui.editor.font，改完立刻生效（不需要重开题） */
   const [editorFont, setEditorFont] = useState(readEditorFont)
+  /** AI 判题解析字体与字号：和 AI 判题面板共用，改完立刻生效 */
+  const [aiFont, setAiFont] = useState(readAiFont)
+  const [aiFontFamily, setAiFontFamily] = useState<AiFontFamily>(readAiFontFamily)
   // AI Key：只存服务端，前端只拿到「有没有配 / 尾号」
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
   const [keyInput, setKeyInput] = useState('')
@@ -102,8 +144,16 @@ export function SettingsModal({
   // 代码台里按 Ctrl+= / Ctrl+- 改了字号，打开设置时读到的就是最新值。
   useEffect(() => {
     const onFont = () => setEditorFont(readEditorFont())
+    const onAiFont = () => setAiFont(readAiFont())
+    const onAiFontFamily = () => setAiFontFamily(readAiFontFamily())
     window.addEventListener('lc:editor-font', onFont)
-    return () => window.removeEventListener('lc:editor-font', onFont)
+    window.addEventListener(AI_FONT_EVENT, onAiFont)
+    window.addEventListener(AI_FONT_FAMILY_EVENT, onAiFontFamily)
+    return () => {
+      window.removeEventListener('lc:editor-font', onFont)
+      window.removeEventListener(AI_FONT_EVENT, onAiFont)
+      window.removeEventListener(AI_FONT_FAMILY_EVENT, onAiFontFamily)
+    }
   }, [])
 
   if (!open) return null
@@ -131,6 +181,19 @@ export function SettingsModal({
     const result = await testKey()
     setKeyBusy(false)
     setKeyMessage({ tone: result.ok ? 'ok' : 'error', text: result.message })
+  }
+
+  const handleModeChange = async (mode: AiProviderMode) => {
+    setKeyBusy(true)
+    setKeyMessage(null)
+    const result = await setProviderMode(mode)
+    setKeyBusy(false)
+    if (result.ok && result.status) {
+      setKeyStatus(result.status)
+      toast('AI 访问线路已切换', 'success')
+    } else {
+      setKeyMessage({ tone: 'error', text: result.message || '切换失败' })
+    }
   }
 
   const handleClearKey = async () => {
@@ -222,7 +285,7 @@ export function SettingsModal({
               <div className="modal__hint">
                 代码区字号 {EDITOR_FONT_MIN}–{EDITOR_FONT_MAX}px，默认 {EDITOR_FONT_DEFAULT}px。
                 也可以用 <span className="kbd">Ctrl + =</span> / <span className="kbd">Ctrl + -</span>{' '}
-                调，<span className="kbd">Ctrl + 0</span> 复位。
+                或鼠标悬停在编辑器 / 用例 / 控制台 / 终端 / AI 判题区按 <span className="kbd">Ctrl + 滚轮</span> 分别调节。
               </div>
             </div>
             <div className="modal__font">
@@ -236,6 +299,43 @@ export function SettingsModal({
                 onChange={(e) => setEditorFont(writeEditorFont(Number(e.target.value)))}
               />
               <span className="modal__font-value">{editorFont}px</span>
+            </div>
+          </div>
+
+          <div className="modal__row">
+            <div>
+              <div className="modal__label">AI 判题解析字体</div>
+              <div className="modal__hint">
+                解析区字号 {AI_FONT_MIN}–{AI_FONT_MAX}px，默认 {AI_FONT_DEFAULT}px；支持切换黑体、衬线与等宽字体。
+              </div>
+            </div>
+            <div className="modal__font-group">
+              <div className="modal__font">
+                <input
+                  type="range"
+                  min={AI_FONT_MIN}
+                  max={AI_FONT_MAX}
+                  step={1}
+                  value={aiFont}
+                  aria-label="AI 解析字号"
+                  onChange={(e) => setAiFont(writeAiFont(Number(e.target.value)))}
+                />
+                <span className="modal__font-value">{aiFont}px</span>
+              </div>
+              <div className="filter-group">
+                {AI_FONT_FAMILY_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={cn('chip', aiFontFamily === option.value && 'active')}
+                    aria-pressed={aiFontFamily === option.value}
+                    title={option.hint}
+                    onClick={() => setAiFontFamily(writeAiFontFamily(option.value))}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -277,75 +377,105 @@ export function SettingsModal({
           </div>
 
           <div>
-            <div className="modal__label">AI 解析（DeepSeek）</div>
+            <div className="modal__label">AI 解析与判题线路（DeepSeek）</div>
             <div className="modal__hint" style={{ marginBottom: 'var(--sp-2)' }}>
-              「解析」里的 AI 现场读题、AI 判题要用到 Key。它只保存在这台电脑上，不会上传。
-              没有 Key 也能刷题，只是这些功能不可用。
+              支持同济校内平台（免费，需校园网/VPN）和 DeepSeek 官网 API。开启「自动切换」后，连不上校园 VPN 时会自动切到官网 API。
             </div>
-            {keyStatus?.baseUrl ? (
+
+            {keyStatus?.managedByDevServer ? null : (
+              <>
+                <div className="filter-group" style={{ marginBottom: 'var(--sp-2)' }}>
+                  {PROVIDER_MODE_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={cn('chip', (keyStatus?.mode ?? 'auto') === option.value && 'active')}
+                      aria-pressed={(keyStatus?.mode ?? 'auto') === option.value}
+                      disabled={keyBusy}
+                      title={option.hint}
+                      onClick={() => void handleModeChange(option.value)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="modal__hint" style={{ marginBottom: 'var(--sp-2)' }}>
+                  {PROVIDER_MODE_OPTIONS.find((opt) => opt.value === (keyStatus?.mode ?? 'auto'))?.hint}
+                </div>
+              </>
+            )}
+
+            {keyStatus?.tongjiHostname || keyStatus?.baseUrl ? (
               <div className="modal__hint" style={{ marginBottom: 'var(--sp-2)' }}>
-                当前平台：<code>{keyStatus.hostname}</code> · 模型 <code>{keyStatus.model}</code>
-                {keyStatus.hostname?.includes('tongji') ? '（校内平台，需要连校园网 / 校园 VPN）' : ''}
+                同济校内：<code>{keyStatus.tongjiHostname || keyStatus.hostname}</code> · 模型{' '}
+                <code>{keyStatus.tongjiModel || keyStatus.model}</code>（
+                {keyStatus.tongjiConfigured ? '已配置' : '未配置'}）
+                <br />
+                DeepSeek 官网：<code>api.deepseek.com</code> · 模型{' '}
+                <code>{keyStatus.officialModel || 'deepseek-flash'}</code>（
+                {keyStatus.officialConfigured ? `已配置 ${keyStatus.officialHint}` : '未配置官网 Key'}）
               </div>
             ) : null}
 
             {keyStatus?.managedByDevServer ? (
               <div className="modal__hint">
-                当前是开发模式：Key 从 <code>app/.env.local</code> 读取，改完重启 dev server 生效。
+                当前是纯前端静态模式：请在 <code>app/.env.local</code> 中配置 Key。
               </div>
-            ) : keyStatus?.configured ? (
+            ) : (
               <>
                 <div className="modal__row">
                   <div className="modal__hint">
-                    已配置 <strong>{keyStatus.hint}</strong>
-                    {keyStatus.source === 'settings'
-                      ? '（来自设置）'
-                      : keyStatus.source === 'env'
-                        ? '（来自环境变量）'
-                        : '（来自 app/.env.local）'}
+                    {keyStatus?.officialConfigured ? (
+                      <>
+                        官网 Key <strong>{keyStatus.officialHint}</strong>
+                        {keyStatus.officialSource === 'settings'
+                          ? '（来自设置）'
+                          : keyStatus.officialSource === 'env'
+                            ? '（来自环境变量）'
+                            : '（来自 app/.env.local）'}
+                      </>
+                    ) : (
+                      '填入 DeepSeek 官网 Key 后，校外无 VPN 也能用'
+                    )}
                   </div>
                   <div className="modal__actions" style={{ marginTop: 0 }}>
-                    <button className="btn btn--sm" disabled={keyBusy} onClick={() => void handleTestKey()}>
+                    <button
+                      className="btn btn--sm"
+                      disabled={keyBusy || (!keyStatus?.tongjiConfigured && !keyStatus?.officialConfigured)}
+                      onClick={() => void handleTestKey()}
+                    >
                       测试连接
                     </button>
-                    {keyStatus.source === 'settings' ? (
+                    {keyStatus?.officialSource === 'settings' ? (
                       <button className="btn btn--sm" disabled={keyBusy} onClick={() => void handleClearKey()}>
-                        清除
+                        清除官网 Key
                       </button>
                     ) : null}
                   </div>
                 </div>
-                {keyStatus.source === 'settings' ? null : (
-                  <div className="modal__hint" style={{ marginTop: 'var(--sp-1)' }}>
-                    想改用别的 Key：在下面填一个并保存，会覆盖上面的来源。
-                  </div>
-                )}
+                <div className="modal__row" style={{ marginTop: 'var(--sp-2)' }}>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder="DeepSeek 官网 Key：sk-...（在 platform.deepseek.com 申请）"
+                    value={keyInput}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(e) => setKeyInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSaveKey()
+                    }}
+                    aria-label="DeepSeek 官网 API Key"
+                  />
+                  <button
+                    className="btn btn--sm btn--primary"
+                    disabled={keyBusy || !keyInput.trim()}
+                    onClick={() => void handleSaveKey()}
+                  >
+                    {keyBusy ? '验证中…' : '保存官网 Key'}
+                  </button>
+                </div>
               </>
-            ) : null}
-
-            {keyStatus?.managedByDevServer ? null : (
-              <div className="modal__row" style={{ marginTop: 'var(--sp-2)' }}>
-                <input
-                  className="input"
-                  type="password"
-                  placeholder="sk-...（在 platform.deepseek.com 申请）"
-                  value={keyInput}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => setKeyInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleSaveKey()
-                  }}
-                  aria-label="DeepSeek API Key"
-                />
-                <button
-                  className="btn btn--sm btn--primary"
-                  disabled={keyBusy || !keyInput.trim()}
-                  onClick={() => void handleSaveKey()}
-                >
-                  {keyBusy ? '验证中…' : '保存并验证'}
-                </button>
-              </div>
             )}
 
             {keyMessage ? (

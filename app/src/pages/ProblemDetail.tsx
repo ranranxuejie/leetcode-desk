@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -20,7 +20,7 @@ import { useData, useStatement } from '../lib/data'
 import { RUN_LIMIT, useProgress } from '../lib/progress'
 import { useToast } from '../lib/toast'
 import { Markdown, StatementHtml } from '../lib/markdown'
-import { Tabs, Tip } from '../lib/motion'
+import { Tabs } from '../lib/motion'
 import { useTeaching } from '../lib/data'
 import { loadUiFlag, loadUiNumber, saveUiFlag, saveUiNumber } from '../lib/ui'
 import { MOD_KEY } from '../lib/platform'
@@ -30,9 +30,17 @@ import type { SelectOption } from '../components/Select'
 import type { TabItem } from '../lib/motion'
 import { CodeLab } from '../components/CodeLab'
 import type { CodeLabHandle } from '../components/CodeLab'
+import { ManualCounter } from '../components/ManualCounter'
 import { Analysis } from '../components/Analysis'
 import { buildAutoAnalysis, buildProblemAnalysis } from '../lib/analysis'
 import { caseCall } from '../lib/cases'
+import {
+  buildAcmStarter,
+  readPracticeIoMode,
+  toAcmStatementHtml,
+  writePracticeIoMode,
+} from '../lib/acm'
+import type { ExamIoMode } from '../lib/exam-core'
 import { resolveSignature, buildStarter } from '../lib/starter'
 import { loadNavNeighbors } from '../lib/nav-order'
 import type { NavNeighbors } from '../lib/nav-order'
@@ -48,6 +56,7 @@ import {
 } from '../lib/utils'
 import '../styles/analysis.css'
 import '../styles/closure.css'
+import '../styles/exam.css'
 
 type DetailTab = 'statement' | 'analysis' | 'tutorial' | 'notes'
 
@@ -145,11 +154,20 @@ function ProblemLoader({
       inPlace: detail.metaData?.output?.paramindex != null,
       // 参考解（AI 生成，只通过官方示例）跟着题面分片一起到，解析 Tab 的「参考答案」块用它
       refCode: detail.refCode,
+      acm: detail.acm,
     }
   }, [problem, detail])
 
   if (loading) return <DetailSkeleton problem={problem} />
-  return <ProblemWorkspace problem={full} prev={prev} next={next} nav={nav} />
+  return (
+    <ProblemWorkspace
+      problem={full}
+      sampleTestCase={detail?.sampleTestCase ?? ''}
+      prev={prev}
+      next={next}
+      nav={nav}
+    />
+  )
 }
 
 /** 题面加载中的骨架：保留顶栏和左右两栏的轮廓，避免整页闪一下 */
@@ -195,11 +213,13 @@ function DetailSkeleton({ problem }: { problem: Problem }) {
 
 function ProblemWorkspace({
   problem,
+  sampleTestCase,
   prev,
   next,
   nav,
 }: {
   problem: Problem
+  sampleTestCase: string
   prev?: Problem
   next?: Problem
   nav?: NavNeighbors | null
@@ -222,6 +242,8 @@ function ProblemWorkspace({
   const [note, setNote] = useState(state.note)
   const [saved, setSaved] = useState(true)
   const [seconds, setSeconds] = useState(0)
+  const [ioMode, setIoMode] = useState<ExamIoMode>(readPracticeIoMode)
+  const isAcm = ioMode === 'acm'
   /** 目录点击后要在精讲里滚到哪个小节（标题），滚动完就清空 */
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null)
   const labRef = useRef<CodeLabHandle>(null)
@@ -430,7 +452,32 @@ function ProblemWorkspace({
     { key: 'notes', label: '我的笔记', count: state.note ? '·' : undefined },
   ]
 
+  const acmCases = useMemo(() => problem.acm?.cases ?? [], [problem.acm?.cases])
+  const statementHtml = useMemo(
+    () => (isAcm ? toAcmStatementHtml(problem.statementHtml, acmCases) : problem.statementHtml),
+    [isAcm, problem.statementHtml, acmCases],
+  )
+  const switchIoMode = (nextMode: ExamIoMode) => {
+    if (nextMode === ioMode) return
+    writePracticeIoMode(nextMode)
+    setIoMode(nextMode)
+    setAllPassed(false)
+    toast(nextMode === 'acm' ? '已切换为 ACM 模式（独立保存代码与用例）' : '已切换为核心代码模式')
+  }
+
   const loadReferenceCode = (code: string) => {
+    if (isAcm) {
+      progress.saveCode(problem.no, code)
+      writePracticeIoMode('core')
+      setIoMode('core')
+      setRefLoaded(true)
+      if (!state.selfRating) progress.setRating(problem.no, 'read')
+      window.setTimeout(() => {
+        labRef.current?.loadCode(code)
+      }, 40)
+      toast('参考解为核心代码格式，已切回核心代码模式并载入', 'default')
+      return
+    }
     const lab = labRef.current
     if (!lab) {
       toast('右侧代码台还没准备好，稍后再试', 'error')
@@ -461,7 +508,7 @@ function ProblemWorkspace({
   const recite = () => {
     const lab = labRef.current
     if (!lab) return
-    lab.loadCode(buildStarter(problem, markdowns))
+    lab.loadCode(isAcm ? buildAcmStarter(problem, problem.params) : buildStarter(problem, markdowns))
     lab.resetRun()
     lab.focusEditor()
     setRefLoaded(false)
@@ -515,8 +562,13 @@ function ProblemWorkspace({
     return () => window.cancelAnimationFrame(frame)
   }, [tab, pendingAnchor, tutorialIndex, doc, section])
 
-  const copyExample = async (call: string, expected: string) => {    // 复制成一行能直接粘到终端里跑的代码，比只复制表达式有用
-    const snippet = expected ? `print(${call})  # 期望输出：${expected}` : `print(${call})`
+  const copyExample = async (call: string, expected: string, raw = false) => {
+    // 核心代码复制成可直接粘到终端里跑的 print 调用；ACM 模式复制原始多行 stdin
+    const snippet = raw
+      ? call
+      : expected
+        ? `print(${call})  # 期望输出：${expected}`
+        : `print(${call})`
     try {
       if (!navigator.clipboard) throw new Error('no clipboard')
       await navigator.clipboard.writeText(snippet)
@@ -639,6 +691,26 @@ function ProblemWorkspace({
           ) : null}
         </div>
         <div className="detail__bar-actions">
+          <div className="io-mode-toggle" role="group" aria-label="练习答题模式">
+            <button
+              type="button"
+              className={!isAcm ? 'active' : ''}
+              aria-pressed={!isAcm}
+              onClick={() => switchIoMode('core')}
+              title="核心代码模式（class Solution）"
+            >
+              核心代码
+            </button>
+            <button
+              type="button"
+              className={isAcm ? 'active' : ''}
+              aria-pressed={isAcm}
+              onClick={() => switchIoMode('acm')}
+              title="ACM 模式（sys.stdin / stdout）"
+            >
+              ACM
+            </button>
+          </div>
           <span className="detail__timer" title="本次学习计时">
             <Clock style={{ width: 10, height: 10, verticalAlign: -1 }} />{' '}
             {formatClock(seconds)}
@@ -733,72 +805,52 @@ function ProblemWorkspace({
             <h1 className="detail__title" style={{ viewTransitionName: 'problem-title' }}>
               {problem.title}
               {problem.hot100 ? (
-                <span
-                  className="hot-badge"
-                  title={`LeetCode 热题 100${problem.hot100Group ? ` · ${problem.hot100Group}` : ''}`}
-                >
+                <span className="hot-badge" title="LeetCode 热题 100">
                   HOT
                 </span>
               ) : null}
             </h1>
-            <div className="detail__meta">
-              {problem.tags.map((tag) => (
-                <span className="tag" key={tag}>
-                  {tag}
-                </span>
-              ))}
-              <span className="sep" />
-              <span className="detail__stat">{problem.category}</span>
-              {problem.huaweiFreq ? (
-                <>
-                  <span className="sep" />
-                  <span className="detail__stat detail__stat--hot">
+            {(() => {
+              // 题目页不展示知识点标签、所属专题与最优复杂度，避免做题前剧透思路（统一放到「解析」中查看）
+              const metaStats: ReactNode[] = []
+              if (problem.huaweiFreq) {
+                metaStats.push(
+                  <span className="detail__stat detail__stat--hot" key="freq">
                     华为频度 {problem.huaweiFreq}
-                  </span>
-                </>
-              ) : null}
-              {problem.acRate != null ? (
-                <>
-                  <span className="sep" />
-                  <span className="detail__stat">通过率 {problem.acRate.toFixed(1)}%</span>
-                </>
-              ) : null}
-              {problem.estMin ? (
-                <>
-                  <span className="sep" />
-                  <span className="detail__stat">建议 {problem.estMin} 分钟</span>
-                </>
-              ) : null}
-              {problem.complexity ? (
-                <>
-                  <span className="sep" />
-                  <Tip
-                    className="tip-anchor--plain"
-                    content={
-                      <>
-                        <span className="tip__term">
-                          最优 {problem.complexity.time}
-                          {problem.complexity.space ? ` · 空间 ${problem.complexity.space}` : ''}
-                        </span>
-                        <span className="tip__hint">
-                          {problem.complexity.loops}｜{problem.complexity.why}
-                        </span>
-                      </>
-                    }
-                  >
-                    <span className="detail__stat detail__cx">
-                      最优 <b className="mono">{problem.complexity.time}</b>
-                      {problem.complexity.space ? (
-                        <>
-                          {' '}
-                          · 空间 <span className="mono">{problem.complexity.space}</span>
-                        </>
-                      ) : null}
-                    </span>
-                  </Tip>
-                </>
-              ) : null}
-            </div>
+                  </span>,
+                )
+              }
+              if (problem.acRate != null) {
+                metaStats.push(
+                  <span className="detail__stat" key="ac">
+                    通过率 {problem.acRate.toFixed(1)}%
+                  </span>,
+                )
+              }
+              if (problem.estMin) {
+                metaStats.push(
+                  <span className="detail__stat" key="est">
+                    建议 {problem.estMin} 分钟
+                  </span>,
+                )
+              }
+              if (!metaStats.length) return null
+              return (
+                <div className="detail__meta">
+                  {metaStats.map((item, index) => (
+                    <Fragment key={index}>
+                      {index > 0 ? <span className="sep" /> : null}
+                      {item}
+                    </Fragment>
+                  ))}
+                </div>
+              )
+            })()}
+            <ManualCounter
+              no={problem.no}
+              counts={state.manualCounts}
+              onBump={(kind, delta) => progress.bumpManualCount(problem.no, kind, delta)}
+            />
           </div>
 
           {/* 第一次进题目页给一次三步提示：显示即落盘标记，刷新不会重播；
@@ -841,10 +893,80 @@ function ProblemWorkspace({
 
           {tab === 'statement' ? (
             <div className="detail__section">
-              {problem.statementHtml ? (
+              {statementHtml ? (
                 <>
-                  <StatementHtml html={problem.statementHtml} />
-                  {problem.examples.length ? (
+                  {isAcm ? (
+                    <div className="exam-acm-spec">
+                      <div className="exam-acm-spec__title">ACM 输入输出规范</div>
+                      <div className="exam-acm-spec__sub">输入格式（sys.stdin）：</div>
+                      <ul className="exam-acm-spec__list">
+                        {(
+                          problem.acm?.inputSpec ?? ['按下方示例格式逐行从标准输入读取参数']
+                        ).map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                      <div className="exam-acm-spec__sub">输出格式（stdout）：</div>
+                      <p>
+                        {problem.acm?.outputSpec ?? '通过 print(...) 将最终结果输出到标准输出。'}
+                      </p>
+                    </div>
+                  ) : null}
+                  <StatementHtml html={statementHtml} />
+                  {isAcm && acmCases.length ? (
+                    <div className="an__examples">
+                      <div className="detail__statement-head">
+                        <h2>ACM 标准样例</h2>
+                        <span className="an__note">
+                          {acmCases.length} 组 · 已按 ACM 标准输入输出转换
+                        </span>
+                      </div>
+                      {acmCases.map((item, exIdx) => (
+                        <div className="example" key={`acm-${exIdx}`}>
+                          <div className="example__head">
+                            <span>样例 {exIdx + 1}</span>
+                            <div className="an__ex-actions">
+                              <button
+                                className="an__ex-btn"
+                                disabled={!item.stdin}
+                                onClick={() =>
+                                  item.stdin && labRef.current?.loadCase(item.stdin, item.stdout)
+                                }
+                              >
+                                <Play /> 载入用例
+                              </button>
+                              <button
+                                className="an__ex-btn"
+                                disabled={!item.stdin}
+                                onClick={() => item.stdin && void copyExample(item.stdin, '', true)}
+                              >
+                                <Copy /> 复制 stdin
+                              </button>
+                            </div>
+                          </div>
+                          <div className="example__row">
+                            <span className="example__label">输入</span>
+                            <pre className="example__value example__pre">{item.stdin}</pre>
+                          </div>
+                          <div className="example__row">
+                            <span className="example__label">输出</span>
+                            <pre className="example__value example__pre">
+                              {item.stdout || (item.expectEmpty ? '（空行）' : '（未收录）')}
+                            </pre>
+                          </div>
+                          {item.explain ? (
+                            <div className="example__row">
+                              <span className="example__label">解释</span>
+                              <span className="example__value example__explain">{item.explain}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                      <div className="mono example__foot">
+                        ACM 样例已同步到右侧代码台 · 也可以点「载入用例」单独加一条
+                      </div>
+                    </div>
+                  ) : problem.examples.length ? (
                     <div className="an__examples">
                       <div className="detail__statement-head">
                         <h2>示例</h2>
@@ -1206,7 +1328,14 @@ function ProblemWorkspace({
               </div>
             </div>
           ) : null}
-          <CodeLab ref={labRef} problem={problem} onRun={handleRun} />
+          <CodeLab
+            key={`${problem.no}-${ioMode}`}
+            ref={labRef}
+            problem={problem}
+            ioMode={ioMode}
+            sampleTestCase={sampleTestCase}
+            onRun={handleRun}
+          />
         </div>
       </div>
     </div>

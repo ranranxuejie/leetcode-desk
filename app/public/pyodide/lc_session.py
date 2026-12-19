@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import io
 import json
 import sys
 import time
@@ -72,6 +73,33 @@ class _Capture:
 
     def __exit__(self, *exc_info) -> bool:
         saved_out, saved_err = self._saved
+        if saved_out is not None:
+            sys.stdout = saved_out
+        if saved_err is not None:
+            sys.stderr = saved_err
+        return False
+
+
+class _StdioCapture:
+    """ACM 模式：接管 stdin/stdout/stderr，按真实标准输入输出运行。"""
+
+    def __init__(self, stdin_text: str) -> None:
+        self.out: list[str] = []
+        self.err: list[str] = []
+        self._stdin_text = stdin_text
+        self._saved: tuple = (None, None, None)
+
+    def __enter__(self) -> '_StdioCapture':
+        self._saved = (sys.stdin, sys.stdout, sys.stderr)
+        sys.stdin = io.StringIO(self._stdin_text)
+        sys.stdout = _Writer(self.out)
+        sys.stderr = _Writer(self.err)
+        return self
+
+    def __exit__(self, *exc_info) -> bool:
+        saved_in, saved_out, saved_err = self._saved
+        if saved_in is not None:
+            sys.stdin = saved_in
         if saved_out is not None:
             sys.stdout = saved_out
         if saved_err is not None:
@@ -433,11 +461,90 @@ def _trace(payload: dict) -> dict:
     }
 
 
+# ---------------------------------------------------------------- 动作：ACM 标准输入输出
+
+
+def _run_acm_cases(payload: dict) -> dict:
+    sid = str(payload.get('session') or 'default')
+    code = str(payload.get('code') or '')
+    cases = payload.get('cases') or []
+    session = _session(sid)
+    session['code'] = code
+
+    results: list[dict] = []
+    total_out: list[str] = []
+    total_err: list[str] = []
+    last_ns: dict | None = None
+
+    code_obj = None
+    compile_error = ''
+    try:
+        code_obj = compile(code, '<用户代码>', 'exec')
+    except BaseException as exc:
+        compile_error = _fmt_error(exc)
+
+    if compile_error:
+        session['ns'] = None
+        for item in cases:
+            results.append(
+                {
+                    'id': str(item.get('id') or ''),
+                    'repr': '',
+                    'stdout': '',
+                    'stderr': '',
+                    'error': compile_error,
+                    'ms': 0,
+                }
+            )
+        return {'cases': results, 'vars': [], 'stdout': '', 'stderr': ''}
+
+    for item in cases:
+        case_id = str(item.get('id') or '')
+        stdin_text = str(item.get('stdin') or '')
+        ns = {'__name__': '__main__', '__builtins__': builtins}
+        last_ns = ns
+        cap = _StdioCapture(stdin_text)
+        started = time.perf_counter()
+        error = ''
+        with cap:
+            try:
+                exec(code_obj, ns)
+            except SystemExit:
+                pass
+            except BaseException as exc:
+                error = _fmt_error(exc)
+        ms = int((time.perf_counter() - started) * 1000)
+        out_text = ''.join(cap.out)
+        err_text = ''.join(cap.err)
+        total_out.append(out_text)
+        total_err.append(err_text)
+        results.append(
+            {
+                'id': case_id,
+                'repr': '',
+                'stdout': out_text,
+                'stderr': err_text,
+                'error': error,
+                'ms': ms,
+            }
+        )
+
+    if last_ns is not None:
+        session['ns'] = last_ns
+    return {
+        'cases': results,
+        'vars': _vars_of(session['ns'] or {}),
+        'stdout': ''.join(total_out),
+        'stderr': ''.join(total_err),
+    }
+
+
 # ---------------------------------------------------------------- 分发
 
 
 _HANDLERS = {
     'runCases': _run_cases,
+    'runAcmCases': _run_acm_cases,
     'exec': _exec,
     'inspect': _inspect,
     'reset': _reset,

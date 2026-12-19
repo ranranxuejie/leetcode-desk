@@ -8,6 +8,8 @@
  * 这时按「由 app/.env.local 管理」处理，界面上给出对应说明。
  */
 
+export type AiProviderMode = 'auto' | 'tongji' | 'official'
+
 export interface KeyStatus {
   /** 能不能用（有没有配） */
   configured: boolean
@@ -22,6 +24,15 @@ export interface KeyStatus {
   prefix?: string
   /** 当前使用的模型名 */
   model?: string
+  /** 访问模式：auto（优先同济，不可达自动切官网）/ tongji / official */
+  mode?: AiProviderMode
+  tongjiConfigured?: boolean
+  tongjiHostname?: string
+  tongjiModel?: string
+  officialConfigured?: boolean
+  officialSource?: 'settings' | 'env' | 'file' | 'none'
+  officialHint?: string
+  officialModel?: string
 }
 
 const DEV_STATUS: KeyStatus = {
@@ -76,6 +87,24 @@ export async function clearKey(): Promise<{ ok: boolean; message?: string; statu
     return { ok: true, status: data }
   } catch (error) {
     return { ok: false, message: '清除失败：' + (error instanceof Error ? error.message : String(error)) }
+  }
+}
+
+export async function setProviderMode(
+  mode: AiProviderMode,
+): Promise<{ ok: boolean; message?: string; status?: KeyStatus }> {
+  try {
+    const response = await fetch('/api/key/mode', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    })
+    const data = await readJson<{ ok?: boolean; error?: { message?: string } } & KeyStatus>(response)
+    if (!data) return { ok: false, message: '当前模式不支持切换线路' }
+    if (!response.ok) return { ok: false, message: data.error?.message || `切换失败（HTTP ${response.status}）` }
+    return { ok: true, status: data }
+  } catch (error) {
+    return { ok: false, message: '切换失败：' + (error instanceof Error ? error.message : String(error)) }
   }
 }
 

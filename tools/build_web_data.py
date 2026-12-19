@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bs4 import BeautifulSoup
+from acm_convert import build_acm_bundle
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -255,6 +256,8 @@ def write_statements(problems: list[dict], full: dict, legacy: dict, edges: dict
     with_edge = 0
     with_edge_expected = 0
     with_ref_code = 0
+    with_acm = 0
+    acm_case_total = 0
     ref_code_chars = 0
     edge_total = 0
     edge_expected_total = 0
@@ -318,6 +321,11 @@ def write_statements(problems: list[dict], full: dict, legacy: dict, edges: dict
                 with_examples += 1
             if detail["hints"]:
                 with_hints += 1
+            acm_bundle = build_acm_bundle(detail)
+            if acm_bundle:
+                detail["acm"] = acm_bundle
+                with_acm += 1
+                acm_case_total += len(acm_bundle["cases"])
 
     out_dir = OUT / "statements"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -342,6 +350,8 @@ def write_statements(problems: list[dict], full: dict, legacy: dict, edges: dict
         "edgeExpectedTotal": edge_expected_total,
         "refCodeCount": with_ref_code,
         "refCodeChars": ref_code_chars,
+        "acmCount": with_acm,
+        "acmCaseCount": acm_case_total,
     }
 
 
@@ -510,7 +520,58 @@ def extract_examples(html: str) -> list[dict]:
     # <pre> 一条都没解析出来时才走新版 example-block 格式，避免改动已有示例的顺序/内容
     if examples:
         return examples
-    return extract_block_examples(soup)
+    examples = extract_block_examples(soup)
+    if examples:
+        return examples
+    # LCP / 部分 LCR 用 <blockquote>（或 Markdown 的 > 引用）写示例，格式是
+    # 「输入：<code>...</code>」/「输出：<code>...</code>」，没有 <pre>。
+    return extract_blockquote_examples(html, soup)
+
+
+def extract_blockquote_examples(html: str, soup=None) -> list[dict]:
+    """LCP 常见的 blockquote / Markdown 引用示例。输入可能只有位置实参（没有形参名）。"""
+    out: list[dict] = []
+    if not html:
+        return out
+    if soup is None:
+        soup = BeautifulSoup(html, "lxml")
+
+    def add(raw_in: str, raw_out: str, explain: str = "") -> None:
+        raw_in = re.sub(r"\s*\n\s*", " ", raw_in).strip()
+        raw_out = re.sub(r"\s*\n\s*", " ", raw_out).strip()
+        if not raw_in or not raw_out:
+            return
+        call_args, params = parse_input_args(raw_in)
+        out.append(
+            {
+                "input": raw_in,
+                "output": raw_out,
+                "explain": (explain or "").strip(),
+                "callArgs": call_args,
+                "params": params,
+            }
+        )
+
+    for bq in soup.find_all("blockquote"):
+        text = bq.get_text("\n").replace("\xa0", " ")
+        m = re.search(
+            r"输入\s*[：:]\s*(.*?)\s*输出\s*[：:]\s*(.*?)(?:\s*解释\s*[：:]\s*(.*))?$",
+            text,
+            re.S,
+        )
+        if m:
+            add(m.group(1), m.group(2), m.group(3) or "")
+
+    # Markdown 的引用块（LCP 的题面直接是 Markdown）
+    for block in re.findall(r"(?:^>.*\n?)+", html, re.M):
+        text = block.replace(">", "")
+        m = re.search(
+            r"输入\s*[：:]\s*`([^`\n]+)`[\s\S]*?输出\s*[：:]\s*`([^`\n]+)`",
+            text,
+        )
+        if m:
+            add(m.group(1), m.group(2))
+    return out
 
 
 # ---------------------------------------------------------------------------

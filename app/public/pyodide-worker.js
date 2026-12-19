@@ -70,6 +70,12 @@ self.onmessage = async (event) => {
         prelude: msg.prelude,
         cases: msg.cases,
       })
+    } else if (type === 'runAcmCases') {
+      payload = await dispatch('runAcmCases', {
+        session: msg.session,
+        code: msg.code,
+        cases: msg.cases,
+      })
     } else if (type === 'exec') {
       payload = await dispatch('exec', {
         session: msg.session,

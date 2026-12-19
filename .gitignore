@@ -57,3 +57,7 @@ data/*
 # Clash 内核偶尔会在当前目录落一个运行期配置，别提交
 /config.yaml
 /config.json
+
+# Python 字节码缓存
+__pycache__/
+*.pyc

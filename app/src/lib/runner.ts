@@ -186,6 +186,12 @@ export function usePythonRunner() {
     [request],
   )
 
+  const runAcmCases = useCallback(
+    (code: string, cases: { id: string; stdin: string }[], session: string) =>
+      request<CasesOutcome>('runAcmCases', { code, cases, session }, CASE_TIMEOUT),
+    [request],
+  )
+
   const exec = useCallback(
     (code: string, session: string, options: ExecOptions = {}) =>
       request<ExecOutcome>(
@@ -239,6 +245,7 @@ export function usePythonRunner() {
 
   return {
     runCases,
+    runAcmCases,
     exec,
     inspect,
     resetSession,

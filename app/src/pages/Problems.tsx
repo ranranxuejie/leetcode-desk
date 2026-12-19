@@ -3,9 +3,10 @@ import type { MouseEvent as ReactMouseEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Check, Plus, Search, X } from 'lucide-react'
 import { useData } from '../lib/data'
-import { useProgress } from '../lib/progress'
+import { emptyManualCounts, useProgress } from '../lib/progress'
 import { useToast } from '../lib/toast'
 import { Odometer, Tip, withViewTransition } from '../lib/motion'
+import { ManualCounter } from '../components/ManualCounter'
 import { LevelBadge, StatusDot, TierBadge } from '../components/ui'
 import { Select } from '../components/Select'
 import type { SelectOption } from '../components/Select'
@@ -23,7 +24,12 @@ import {
   type ProblemsFilter,
   type SortKey,
 } from '../lib/filters'
+import { readPracticeIoMode, writePracticeIoMode } from '../lib/acm'
+import type { ExamIoMode } from '../lib/exam-core'
 import type { Level, Problem, Status } from '../lib/types'
+import '../styles/exam.css'
+
+const EMPTY_MANUAL = emptyManualCounts()
 
 const TIERS = ['全部', ...TIER_ORDER]
 const LEVELS: Array<'全部' | Level> = ['全部', 'Easy', 'Medium', 'Hard']
@@ -197,6 +203,7 @@ export function Problems() {
   const {
     data,
     setStatus: setProblemStatus,
+    bumpManualCount,
     addToPlan,
     todayPlan,
   } = useProgress()
@@ -228,6 +235,7 @@ export function Problems() {
   const [category, setCategoryRaw] = useState(saved.category)
   const [sort, setSort] = useState<SortKey>(saved.sort)
   const [scope, setScopeRaw] = useState<ProblemScope>(saved.scope)
+  const [ioMode, setIoMode] = useState<ExamIoMode>(readPracticeIoMode)
   /** roving tabindex：整张表只有一个 Tab 停靠点，j/k 在行间移动 */
   const [focusedNo, setFocusedNo] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -887,6 +895,14 @@ export function Problems() {
         <td className="col-rate data">
           {problem.acRate != null ? `${problem.acRate.toFixed(1)}%` : '—'}
         </td>
+        <td className="col-manual">
+          <ManualCounter
+            compact
+            no={problem.no}
+            counts={state?.manualCounts ?? EMPTY_MANUAL}
+            onBump={(kind, delta) => bumpManualCount(problem.no, kind, delta)}
+          />
+        </td>
         <td className="col-plan">
           <button
             className={`plan-add${inPlan ? ' in' : ''}`}
@@ -923,6 +939,32 @@ export function Problems() {
           </p>
         </div>
         <div className="page-head__side">
+          <div className="io-mode-toggle" role="group" aria-label="练习答题模式">
+            <button
+              type="button"
+              className={ioMode === 'core' ? 'active' : ''}
+              aria-pressed={ioMode === 'core'}
+              onClick={() => {
+                setIoMode(writePracticeIoMode('core'))
+                toast('已切换为核心代码模式')
+              }}
+              title="核心代码模式（class Solution）"
+            >
+              核心代码
+            </button>
+            <button
+              type="button"
+              className={ioMode === 'acm' ? 'active' : ''}
+              aria-pressed={ioMode === 'acm'}
+              onClick={() => {
+                setIoMode(writePracticeIoMode('acm'))
+                toast('已切换为 ACM 模式（点开任意题目即使用 sys.stdin/stdout）')
+              }}
+              title="ACM 模式（sys.stdin / stdout）"
+            >
+              ACM
+            </button>
+          </div>
           <button
             className="btn btn--sm"
             onClick={() => {
@@ -1129,6 +1171,9 @@ export function Problems() {
               <th scope="col" className="col-tier">分级</th>
               <th scope="col" className="col-freq">频度</th>
               <th scope="col" className="col-rate">通过率</th>
+              <th scope="col" className="col-manual" title="未出 / 看思路 / 完全自主（左键 +1，右键 -1）">
+                刷题次数
+              </th>
               <th scope="col" className="col-plan">今日</th>
             </tr>
           </thead>
@@ -1136,7 +1181,7 @@ export function Problems() {
             visibleGroups.map((group) => (
               <tbody key={group.category}>
                 <tr className="group-row">
-                  <td colSpan={8}>
+                  <td colSpan={9}>
                     <span className="group-row__stage">{group.meta.stage}</span>
                     <span className="group-row__name">{group.category}</span>
                     <span className="group-row__note">{group.meta.note}</span>
@@ -1163,7 +1208,7 @@ export function Problems() {
           {visible.length < filtered.length ? (
             <tbody>
               <tr className="load-more-row" ref={sentinelRef}>
-                <td colSpan={8}>
+                <td colSpan={9}>
                   <button
                     className="btn btn--sm"
                     onClick={() => setLimit((value) => value + PAGE)}

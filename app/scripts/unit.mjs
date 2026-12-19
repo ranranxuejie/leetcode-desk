@@ -69,6 +69,11 @@ const SUITE = String.raw`
   const utils = await import('/src/lib/utils.ts')
   const filters = await import('/src/lib/filters.ts')
   const constraints = await import('/src/lib/constraints.ts')
+  const ai = await import('/src/lib/ai.ts')
+  const starter = await import('/src/lib/starter.ts')
+  const panelFont = await import('/src/lib/panel-font.ts')
+  const acm = await import('/src/lib/acm.ts')
+  const examCore = await import('/src/lib/exam-core.ts')
 
   const out = []
   const t = (name, fn) => {
@@ -221,6 +226,196 @@ const SUITE = String.raw`
   })
   t('约束解析：认不出约束时返回空（不启用过滤）', () =>
     constraints.parseConstraints('<p>给你一个数组，返回答案。</p>', params1).length === 0)
+
+  // ---- AI 判题与问答（先解析后评分/判定 + 字体偏好 + 消息清洗）----
+  const sampleProblem = {
+    no: '1',
+    title: '两数之和',
+    level: 'Easy',
+    tags: ['数组', '哈希表'],
+    method: 'twoSum',
+    params: ['nums', 'target'],
+    statementHtml: '<p>给定一个整数数组 nums 和一个整数目标值 target。</p>',
+    examples: [{ input: 'nums = [2,7,11,15], target = 9', output: '[0,1]', explain: '', callArgs: '', params: [] }],
+    complexity: { time: 'O(n)', space: 'O(n)', loops: '一层哈希', why: '边存边查' },
+  }
+  const judgePrompt = ai.buildJudgeSystemPrompt(sampleProblem, null)
+  t('AI 判题提示词：先解析后评分与结论', () => {
+    const iParse = judgePrompt.indexOf('【代码解析与问题定位】')
+    const iTrace = judgePrompt.indexOf('【实际会发生什么】')
+    const iScore = judgePrompt.indexOf('【评分】')
+    const iEnd = judgePrompt.indexOf('【结论】')
+    return iParse >= 0 && iTrace > iParse && iScore > iTrace && iEnd > iScore
+  })
+  t('AI parseVerdict：先解析含通过字样、末尾判不通过 → fail', () =>
+    ai.parseVerdict('【代码解析与问题定位】示例1通过了，但空输入会报错。\n【结论】❌ 不通过') === 'fail')
+  t('AI parseVerdict：Markdown 加粗换行格式 → pass', () =>
+    ai.parseVerdict('### 【结论】\n**✅ 通过**') === 'pass')
+  t('AI parseVerdict：无法确定 → unknown', () =>
+    ai.parseVerdict('【结论】⚠️ 无法确定，需要补充边界条件') === 'unknown')
+  t('AI parseVerdict：普通问答不兜底误判', () =>
+    ai.parseVerdict('如果这里不加判断就会不通过，建议补一个边界检查。', { allowFallback: false }) === null)
+  t('AI parseVerdict：allowFallback 末尾含 ✅ → pass', () =>
+    ai.parseVerdict('逻辑完整且边界都覆盖了 ✅', { allowFallback: true }) === 'pass')
+  t('AI parseScore：正常/小数/中文分/夹断/缺失', () =>
+    ai.parseScore('【评分】8/10') === 8 &&
+    ai.parseScore('【评分】\n**9.5 / 10**') === 9.5 &&
+    ai.parseScore('【评分】：6分') === 6 &&
+    ai.parseScore('【评分】15/10') === 10 &&
+    ai.parseScore('这段回答没有评分') === null)
+  t('AI clampAiFont：范围夹断与 NaN 回退', () =>
+    ai.clampAiFont(8) === 12 && ai.clampAiFont(30) === 22 && ai.clampAiFont(Number.NaN) === 14)
+  t('AI normalizeApiMessages：去前导 assistant 并合并连续同角色', () => {
+    const cleaned = ai.normalizeApiMessages([
+      { role: 'assistant', content: '废话' },
+      { role: 'user', content: '第一问（未回复）' },
+      { role: 'user', content: '第二问' },
+      { role: 'assistant', content: '回答' },
+    ])
+    return (
+      cleaned.length === 2 &&
+      cleaned[0].role === 'user' &&
+      cleaned[0].content === '第二问' &&
+      cleaned[1].role === 'assistant' &&
+      cleaned[1].content === '回答'
+    )
+  })
+  t('starter buildStarter：不在模板头部剧透最优复杂度', () => {
+    const code = starter.buildStarter(sampleProblem, [])
+    return !code.includes('# 最优：') && code.includes('# 提示：')
+  })
+  t('panelFont clampPanelFont：范围夹断与 NaN 回退', () =>
+    panelFont.clampPanelFont(5) === 11 &&
+    panelFont.clampPanelFont(99) === 20 &&
+    panelFont.clampPanelFont(Number.NaN) === 12)
+  t('panelFont write/readPanelFont：用例/控制台/终端独立持久化', () => {
+    panelFont.writePanelFont('cases', 15)
+    panelFont.writePanelFont('console', 16)
+    panelFont.writePanelFont('term', 17)
+    const ok =
+      panelFont.readPanelFont('cases') === 15 &&
+      panelFont.readPanelFont('console') === 16 &&
+      panelFont.readPanelFont('term') === 17
+    panelFont.writePanelFont('cases', panelFont.PANEL_FONT_DEFAULT)
+    panelFont.writePanelFont('console', panelFont.PANEL_FONT_DEFAULT)
+    panelFont.writePanelFont('term', panelFont.PANEL_FONT_DEFAULT)
+    return ok
+  })
+
+  // ---- starter examMode & ACM & examCore ----
+  t('starter examMode：省略一句话与提示防止面试剧透', () => {
+    const code = starter.buildStarter(sampleProblem, ['**一句话**：双指针逼近'], { examMode: true })
+    return !code.includes('# 一句话：') && !code.includes('# 提示：') && code.includes('class Solution:')
+  })
+
+  t('acm parseExampleToStdin：多参数按行拆分为标准输入', () => {
+    const stdin = acm.parseExampleToStdin(
+      { input: 'nums = [2,7,11,15], target = 9', output: '[0,1]', explain: '', callArgs: 'nums=[2,7,11,15], target=9', params: ['nums', 'target'] },
+      ['nums', 'target'],
+    )
+    return stdin === '[2,7,11,15]\n9'
+  })
+
+  t('acm buildAcmStarter：含 sys.stdin 与 __main__ 且零剧透', () => {
+    const code = acm.buildAcmStarter(sampleProblem, ['nums', 'target'])
+    return code.includes('import sys') && code.includes('if __name__ == "__main__":') && !code.includes('一句话')
+  })
+
+  t('acm judgeAcmCase：精准匹配、空格/空行/无序输出与只运行', () => {
+    const ok1 = acm.judgeAcmCase('0 1\n', '0 1', '', '1').ok === true
+    const ok2 = acm.judgeAcmCase('line1  \nline2\n', 'line1\nline2', '', '1').ok === true
+    const okSpace = acm.judgeAcmCase('0   1', '0 1', '', '1').ok === true
+    const okEmpty = acm.judgeAcmCase('\n', '', '', '15', true).ok === true
+    const badEmpty = acm.judgeAcmCase('0', '', '', '15', true).ok === false
+    const okDeepOrder = acm.judgeAcmCase('-1 0 1\n2 -1 -1', '-1 -1 2\n-1 0 1', '', '15').ok === true
+    const err = acm.judgeAcmCase('', '1', 'ZeroDivisionError', '1')
+    const unjudged = acm.judgeAcmCase('42\n', '', '', '1')
+    return ok1 && ok2 && okSpace && okEmpty && badEmpty && okDeepOrder && err.ok === false && err.reason === 'error' && unjudged.ok === null
+  })
+
+  t('acm buildAcmCases & toAcmStatementHtml：优先使用题库真 ACM 字段并改写题面示例', () => {
+    const probWithAcm = {
+      ...sampleProblem,
+      acm: {
+        inputSpec: ['数组长度 n', '目标值 target'],
+        outputSpec: '空格分隔下标',
+        cases: [{ stdin: '4\n2 7 11 15\n9', stdout: '0 1', expectEmpty: false }],
+      },
+    }
+    const built = acm.buildAcmCases(probWithAcm, '')
+    const convertedHtml = acm.toAcmStatementHtml(
+      '<p>示例</p><pre><strong>输入：</strong>nums = [2,7,11,15], target = 9\n<strong>输出：</strong>[0,1]</pre>',
+      probWithAcm.acm.cases,
+    )
+    return (
+      built.length === 1 &&
+      built[0].call === '4\n2 7 11 15\n9' &&
+      built[0].expected === '0 1' &&
+      convertedHtml.includes('4\n2 7 11 15\n9') &&
+      !convertedHtml.includes('nums = [2,7,11,15]')
+    )
+  })
+
+  t('acm read/writePracticeIoMode：读写偏好与默认 core', () => {
+    const prev = window.localStorage.getItem('lc.ui.practice.ioMode')
+    window.localStorage.removeItem('lc.ui.practice.ioMode')
+    const def = acm.readPracticeIoMode()
+    acm.writePracticeIoMode('acm')
+    const afterAcm = acm.readPracticeIoMode()
+    acm.writePracticeIoMode('core')
+    const afterCore = acm.readPracticeIoMode()
+    if (prev !== null) window.localStorage.setItem('lc.ui.practice.ioMode', prev)
+    else window.localStorage.removeItem('lc.ui.practice.ioMode')
+    return def === 'core' && afterAcm === 'acm' && afterCore === 'core'
+  })
+
+  const mockPool = [
+    { ...sampleProblem, no: '1', level: 'Easy', curated: true, hot100: true, inHuaweiList: true, hasStatement: true, paid: false },
+    { ...sampleProblem, no: '2', level: 'Medium', curated: true, hot100: true, inHuaweiList: true, hasStatement: true, paid: false },
+    { ...sampleProblem, no: '3', level: 'Hard', curated: true, hot100: false, inHuaweiList: true, hasStatement: true, paid: false },
+    { ...sampleProblem, no: '4', level: 'Medium', curated: true, hot100: true, inHuaweiList: false, hasStatement: false, paid: false },
+    { ...sampleProblem, no: '5', level: 'Easy', curated: true, hot100: true, inHuaweiList: true, hasStatement: true, paid: true },
+  ]
+
+  t('examCore filterPoolProblems：过滤会员题与无题面题目', () => {
+    const list = examCore.filterPoolProblems(mockPool, 'huawei', ['Easy', 'Medium', 'Hard'])
+    return list.map((p) => p.no).join(',') === '1,2,3'
+  })
+
+  t('examCore pickExamProblems：配额抽题与全量顺序/乱序', () => {
+    const q = examCore.pickExamProblems(mockPool, {
+      pool: 'huawei',
+      scope: 'random',
+      order: 'sequential',
+      levels: ['Easy', 'Medium', 'Hard'],
+      count: 3,
+      quota: { Easy: 1, Medium: 1, Hard: 1 },
+      rng: () => 0.1,
+    })
+    const full = examCore.pickExamProblems(mockPool, {
+      pool: 'all',
+      scope: 'full',
+      order: 'sequential',
+      levels: ['Easy', 'Medium', 'Hard'],
+      count: 10,
+    })
+    return q.length === 3 && new Set(q.map((p) => p.no)).size === 3 && full.map((p) => p.no).join(',') === '1,2,3'
+  })
+
+  t('examCore resetExamBook & summarizeExam：清空痕迹归零', () => {
+    const book = examCore.createExamBook(
+      { mode: 'huawei-od', ioMode: 'acm', pool: 'huawei', scope: 'random', order: 'sequential', levels: ['Easy', 'Medium', 'Hard'], timeLimitMin: 150 },
+      ['1', '2', '3'],
+      1000,
+    )
+    book.records['1'] = { code: 'x', cases: [], status: 'passed', flagged: true, attempts: 2, timeSpentSec: 30, lastRunPassed: true }
+    book.elapsedSec = 120
+    book.finishedAt = 2000
+    const s1 = examCore.summarizeExam(book)
+    const reset = examCore.resetExamBook(book, 3000)
+    const s2 = examCore.summarizeExam(reset)
+    return s1.passed === 1 && s1.passRate === 33 && reset.elapsedSec === 0 && reset.finishedAt === null && Object.keys(reset.records).length === 0 && s2.passed === 0
+  })
 
   return JSON.stringify(out)
 })()

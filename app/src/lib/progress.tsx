@@ -9,6 +9,8 @@ import {
 import type { ReactNode } from 'react'
 import type {
   DayLog,
+  ManualCounts,
+  ManualOutcome,
   MotionLevel,
   ProblemState,
   ProgressData,
@@ -27,6 +29,10 @@ export const RUN_LIMIT = 30
 /** 存档版本：改结构时 +1，并在 migrate 里补上新字段 */
 const VERSION = 3
 
+export function emptyManualCounts(): ManualCounts {
+  return { failed: 0, hinted: 0, solo: 0 }
+}
+
 export function emptyProblem(): ProblemState {
   return {
     status: 'todo',
@@ -34,6 +40,7 @@ export function emptyProblem(): ProblemState {
     note: '',
     code: '',
     cases: [],
+    manualCounts: emptyManualCounts(),
     attempts: 0,
     passes: 0,
     timeSpentSec: 0,
@@ -70,6 +77,33 @@ function normalizeRuns(raw: unknown): RunEntry[] {
  * 之前只做了浅合并，缺一个字段（比如 cases）就会让题目页在渲染期抛错、整页白屏。
  * 这里按类型逐字段兜底，坏字段一律退回默认值，宁可丢一点数据也不能让页面打不开。
  */
+function normalizeCasesList(raw: unknown): TestCase[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter((item): item is TestCase => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      id: typeof item.id === 'string' ? item.id : `case-${Math.random().toString(36).slice(2, 8)}`,
+      call: typeof item.call === 'string' ? item.call : '',
+      expected: typeof item.expected === 'string' ? item.expected : '',
+      kind: item.kind === 'mine' || item.kind === 'edge' ? item.kind : 'example',
+      name: typeof item.name === 'string' ? item.name : undefined,
+      expectEmpty: item.expectEmpty === true ? true : undefined,
+    }))
+}
+
+function normalizeManualCounts(raw: unknown): ManualCounts {
+  const base = emptyManualCounts()
+  if (!raw || typeof raw !== 'object') return base
+  const v = raw as Record<string, unknown>
+  const countOf = (x: unknown) =>
+    typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.floor(x) : 0
+  return {
+    failed: countOf(v.failed),
+    hinted: countOf(v.hinted),
+    solo: countOf(v.solo),
+  }
+}
+
 function normalizeProblem(raw: unknown): ProblemState {
   const base = emptyProblem()
   if (!raw || typeof raw !== 'object') return base
@@ -81,15 +115,10 @@ function normalizeProblem(raw: unknown): ProblemState {
     wrong: value.wrong === true,
     note: typeof value.note === 'string' ? value.note : '',
     code: typeof value.code === 'string' ? value.code : '',
-    cases: Array.isArray(value.cases)
-      ? value.cases
-          .filter((item): item is TestCase => Boolean(item) && typeof item === 'object')
-          .map((item) => ({
-            id: typeof item.id === 'string' ? item.id : `case-${Math.random().toString(36).slice(2, 8)}`,
-            call: typeof item.call === 'string' ? item.call : '',
-            expected: typeof item.expected === 'string' ? item.expected : '',
-          }))
-      : [],
+    cases: normalizeCasesList(value.cases),
+    acmCode: typeof value.acmCode === 'string' ? value.acmCode : undefined,
+    acmCases: Array.isArray(value.acmCases) ? normalizeCasesList(value.acmCases) : undefined,
+    manualCounts: normalizeManualCounts(value.manualCounts),
     attempts: num(value.attempts, 0),
     passes: num(value.passes, 0),
     timeSpentSec: num(value.timeSpentSec, 0),
@@ -189,6 +218,9 @@ interface ProgressApi {
   saveNote: (no: string, note: string) => void
   saveCode: (no: string, code: string) => void
   saveCases: (no: string, cases: TestCase[]) => void
+  saveAcmCode: (no: string, acmCode: string) => void
+  saveAcmCases: (no: string, acmCases: TestCase[]) => void
+  bumpManualCount: (no: string, kind: ManualOutcome, delta?: number) => void
   recordOpen: (no: string) => void
   recordRun: (no: string, passed: boolean | null, ms: number) => void
   recordReview: (no: string, result: 'pass' | 'fail', again?: boolean) => void
@@ -317,6 +349,32 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
     (no: string, cases: TestCase[]) => update(no, { cases }),
     [update],
   )
+  const saveAcmCode = useCallback(
+    (no: string, acmCode: string) => update(no, { acmCode }),
+    [update],
+  )
+  const saveAcmCases = useCallback(
+    (no: string, acmCases: TestCase[]) => update(no, { acmCases }),
+    [update],
+  )
+  const bumpManualCount = useCallback((no: string, kind: ManualOutcome, delta = 1) => {
+    setData((prev) => {
+      const current = normalizeProblem(prev.problems[no])
+      const prevCounts = current.manualCounts
+      const nextVal = Math.max(0, prevCounts[kind] + delta)
+      if (nextVal === prevCounts[kind]) return prev
+      return {
+        ...prev,
+        problems: {
+          ...prev.problems,
+          [no]: {
+            ...current,
+            manualCounts: { ...prevCounts, [kind]: nextVal },
+          },
+        },
+      }
+    })
+  }, [])
 
   const recordOpen = useCallback(
     (no: string) => {
@@ -513,6 +571,9 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       saveNote,
       saveCode,
       saveCases,
+      saveAcmCode,
+      saveAcmCases,
+      bumpManualCount,
       recordOpen,
       recordRun,
       recordReview,
@@ -539,6 +600,9 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       saveNote,
       saveCode,
       saveCases,
+      saveAcmCode,
+      saveAcmCases,
+      bumpManualCount,
       recordOpen,
       recordRun,
       recordReview,

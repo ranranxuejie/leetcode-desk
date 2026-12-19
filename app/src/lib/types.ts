@@ -79,6 +79,21 @@ export interface Problem {
    * AI 生成、只保证「通过全部官方示例」，边界情况不保证 —— 展示时必须标清楚。
    */
   refCode?: string
+  /** ACM 模式标准输入输出定义与示例数据 */
+  acm?: AcmSpec
+}
+
+export interface AcmCase {
+  stdin: string
+  stdout: string
+  explain?: string
+  expectEmpty?: boolean
+}
+
+export interface AcmSpec {
+  inputSpec: string[]
+  outputSpec: string
+  cases: AcmCase[]
 }
 
 /** 题面分片里的一条：打开题目页时按需加载 */
@@ -101,6 +116,8 @@ export interface StatementDetail {
   edgeCases?: EdgeCaseSeed[]
   /** 参考解源码（AI 生成，只通过全部官方示例）；没有参考解的题不带这个字段 */
   refCode?: string
+  /** ACM 模式标准输入输出定义与示例数据 */
+  acm?: AcmSpec
 }
 
 /** 构建期生成的边界用例：call 是可直接执行的调用表达式 */
@@ -163,6 +180,8 @@ export interface TestCase {
   kind?: 'example' | 'edge' | 'mine'
   /** 用户给自造用例起的名字（「空数组」「2^31-1」这类），官方/边界用例没有 */
   name?: string
+  /** ACM 模式下即使 expected 为空，也作为「期望空行输出」进行严格判定 */
+  expectEmpty?: boolean
   /** 输入含 ±2^31 极端哨兵值：期望不可信，报错也只算软提示 */
   extreme?: boolean
   /**
@@ -195,12 +214,28 @@ export interface RunEntry {
   ms: number
 }
 
+export type ManualOutcome = 'failed' | 'hinted' | 'solo'
+
+export interface ManualCounts {
+  /** 没有做出来 */
+  failed: number
+  /** 看完大致思路后做出来 */
+  hinted: number
+  /** 无任何提示完全自主做出来 */
+  solo: number
+}
+
 export interface ProblemState {
   status: Status
   wrong: boolean
   note: string
   code: string
   cases: TestCase[]
+  /** 题库练习切换为 ACM 模式时单独保存的 stdin/stdout 代码与用例，互不覆盖 */
+  acmCode?: string
+  acmCases?: TestCase[]
+  /** 手动记录的三类做题次数 */
+  manualCounts: ManualCounts
   attempts: number
   passes: number
   timeSpentSec: number

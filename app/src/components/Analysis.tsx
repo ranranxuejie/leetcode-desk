@@ -154,6 +154,7 @@ export function Analysis({
         </p>
         <div className="an__facts">
           {/* 没有数据的格子直接不显示，别排一排「—」 */}
+          {problem.category ? <Fact label="所属专题" value={problem.category} /> : null}
           {cx?.time ? <Fact label="最优时间" value={cx.time} /> : null}
           {cx?.space ? <Fact label="空间" value={cx.space} /> : null}
           {problem.estMin ? <Fact label="建议时长" value={`${problem.estMin} 分钟`} /> : null}
@@ -165,16 +166,29 @@ export function Analysis({
             value={problem.acRate == null ? '—' : `${problem.acRate.toFixed(1)}%`}
           />
         </div>
-        {problem.tags.length ? (
-          <div className="an__tags">
-            {problem.tags.map((tag) => (
-              <span className="tag" key={tag}>
-                {tag}
-              </span>
-            ))}
-          </div>
-        ) : null}
-        {cx?.loops ? <p className="an__loops">{cx.loops}</p> : null}
+        {(() => {
+          const knowledgeTags = [...new Set([...problem.tags, ...(problem.hot100Group ? [problem.hot100Group] : [])])]
+          if (!knowledgeTags.length) return null
+          return (
+            <div className="an__tags">
+              <span className="an__tags-label">涉及知识点</span>
+              {knowledgeTags.map((tag) => (
+                <span className="tag" key={tag}>
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )
+        })()}
+        {(() => {
+          const cxNote = [
+            cx?.loops,
+            cx?.why && cx.why !== cx.loops ? cx.why : '',
+          ]
+            .filter(Boolean)
+            .join('｜')
+          return cxNote ? <p className="an__loops">{cxNote}</p> : null
+        })()}
       </section>
 
       {/* ①.5 官方提示（LeetCode 题面里的 hints，有就展示） */}

@@ -10,7 +10,7 @@
  * 端口固定 5173：学习进度存在浏览器 localStorage，而 localStorage 按 origin 隔离，
  * 换端口 = 换 origin = 用户看到「进度没了」。所以这里宁可复用已有服务，也不换端口。
  */
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import {
   createReadStream,
   existsSync,
@@ -35,8 +35,12 @@ const USER_DATA = resolve(
   'LeetCode训练台',
 )
 const KEY_FILE = resolve(USER_DATA, 'deepseek.key')
+const MODE_FILE = resolve(USER_DATA, 'ai-mode.txt')
 const PORT = Number(process.env.PORT || 5173)
 const HOST = '127.0.0.1'
+const TONGJI_FALLBACK_TIMEOUT_MS = 15000
+const TONGJI_COOLDOWN_MS = 20000
+let tongjiCooldownUntil = 0
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -58,93 +62,138 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
 }
 
-/** Key 的来源优先级：设置里填的 > 环境变量 > app/.env.local（开发用） */
-function readStoredKey() {
+function userDataDir(extraEnv = {}) {
+  return (extraEnv.USER_DATA_DIR || '').trim() || USER_DATA
+}
+
+function readStoredKey(extraEnv = {}) {
   try {
-    return readFileSync(KEY_FILE, 'utf8').trim()
+    return readFileSync(resolve(userDataDir(extraEnv), 'deepseek.key'), 'utf8').trim()
   } catch {
     return ''
   }
 }
 
-/** 从 app/.env.local 里读某个键（不引第三方依赖，几十行够了） */
-function readEnvValue(name) {
+function normalizeMode(raw) {
+  return raw === 'auto' || raw === 'tongji' || raw === 'official' ? raw : ''
+}
+
+function readStoredMode(extraEnv = {}) {
+  try {
+    return normalizeMode(readFileSync(resolve(userDataDir(extraEnv), 'ai-mode.txt'), 'utf8').trim())
+  } catch {
+    return ''
+  }
+}
+
+function writeStoredMode(mode, extraEnv = {}) {
+  const next = normalizeMode(mode) || 'auto'
+  const dir = userDataDir(extraEnv)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(resolve(dir, 'ai-mode.txt'), next, { encoding: 'utf8', mode: 0o600 })
+  tongjiCooldownUntil = 0
+  return next
+}
+
+function readEnvValue(name, extraEnv = {}) {
+  const fromProcess = (process.env[name] || '').trim()
+  if (fromProcess) return fromProcess
+  const fromExtra = (extraEnv[name] || '').trim()
+  if (fromExtra) return fromExtra
+  if (extraEnv.IGNORE_ENV_FILE === '1') return ''
   try {
     const raw = readFileSync(ENV_FILE, 'utf8')
     const match = new RegExp('^\\s*' + name + '\\s*=\\s*(.+?)\\s*$', 'm').exec(raw)
-    if (!match) return ''
-    return match[1].trim().replace(/^['"]|['"]$/g, '')
+    return match ? match[1].trim().replace(/^['"]|['"]$/g, '') : ''
   } catch {
     return ''
   }
 }
 
-/**
- * 上游模型平台。默认走同济大模型平台（校内免费，OpenAI 兼容，需校园 VPN）；
- * 想换回 DeepSeek 官方只要改 app/.env.local 里的 AGI_BASE_URL / AGI_API_KEY。
- */
-function readProvider() {
-  const baseUrl = (
-    (process.env.AGI_BASE_URL || '').trim() ||
-    readEnvValue('AGI_BASE_URL') ||
-    'https://agi.tongji.edu.cn/v1'
-  ).replace(/\/+$/, '')
-  const model =
-    (process.env.AGI_MODEL || '').trim() ||
-    readEnvValue('AGI_MODEL') ||
-    readEnvValue('DEEPSEEK_MODEL') ||
-    'DeepSeek-V4.1-Flash'
-  let hostname = 'agi.tongji.edu.cn'
-  let prefix = '/v1'
+function parseUrlParts(baseUrl, defaultHost, defaultPrefix) {
   try {
     const parsed = new URL(baseUrl)
-    hostname = parsed.hostname
-    prefix = parsed.pathname.replace(/\/+$/, '')
+    const protocol = parsed.protocol === 'http:' ? 'http:' : 'https:'
+    const port = parsed.port ? Number(parsed.port) : protocol === 'http:' ? 80 : 443
+    return {
+      protocol,
+      hostname: parsed.hostname,
+      port,
+      prefix: parsed.pathname.replace(/\/+$/, ''),
+    }
   } catch {
-    // 配置写错了就退回默认值，别让服务起不来
+    return { protocol: 'https:', hostname: defaultHost, port: 443, prefix: defaultPrefix }
   }
-  return { baseUrl, hostname, prefix, model }
 }
 
+function readAiConfig(extraEnv = {}) {
+  const tongjiBase = (readEnvValue('AGI_BASE_URL', extraEnv) || 'https://agi.tongji.edu.cn/v1').replace(/\/+$/, '')
+  const tongjiModel = readEnvValue('AGI_MODEL', extraEnv) || 'DeepSeek-V4.1-Flash'
+  const tongjiKey = readEnvValue('AGI_API_KEY', extraEnv)
+  const officialBase = (readEnvValue('DEEPSEEK_BASE_URL', extraEnv) || 'https://api.deepseek.com').replace(/\/+$/, '')
+  const officialModel = readEnvValue('DEEPSEEK_MODEL', extraEnv) || 'deepseek-flash'
+  const rawStoredKey = readStoredKey(extraEnv)
+  // 兼容旧版：如果 deepseek.key 里存的是同济平台 Key，不当作 DeepSeek 官网 Key 使用
+  const storedKey = rawStoredKey && rawStoredKey !== tongjiKey ? rawStoredKey : ''
+  const envOfficialKey = readEnvValue('DEEPSEEK_API_KEY', extraEnv)
+  const officialKey = storedKey || envOfficialKey
+  const mode = readStoredMode(extraEnv) || normalizeMode(readEnvValue('AGI_PROVIDER_MODE', extraEnv)) || 'auto'
 
-function readApiKey() {
-  return (
-    readStoredKey() ||
-    (process.env.AGI_API_KEY || '').trim() ||
-    readEnvValue('AGI_API_KEY') ||
-    (process.env.DEEPSEEK_API_KEY || '').trim() ||
-    readEnvValue('DEEPSEEK_API_KEY')
-  )
+  return {
+    mode,
+    tongji: { kind: 'tongji', baseUrl: tongjiBase, model: tongjiModel, key: tongjiKey, ...parseUrlParts(tongjiBase, 'agi.tongji.edu.cn', '/v1') },
+    official: {
+      kind: 'official',
+      baseUrl: officialBase,
+      model: officialModel,
+      key: officialKey,
+      storedKey,
+      envKey: envOfficialKey,
+      ...parseUrlParts(officialBase, 'api.deepseek.com', ''),
+    },
+  }
 }
 
-/** 只回「有没有配」和尾号，永远不回完整 Key */
-function keyStatus() {
-  const stored = readStoredKey()
-  const key = stored || readApiKey()
-  const provider = readProvider()
-  if (!key) return { configured: false, source: 'none', hint: '', ...provider }
-  const source = stored
-    ? 'settings'
-    : process.env.AGI_API_KEY || process.env.DEEPSEEK_API_KEY
-      ? 'env'
-      : 'file'
-  const tail = key.length >= 4 ? key.slice(-4) : ''
-  return { configured: true, source, hint: 'sk-…' + tail, ...provider }
+function keyStatus(extraEnv = {}) {
+  const { mode, tongji, official } = readAiConfig(extraEnv)
+  const officialSource = official.storedKey ? 'settings' : process.env.DEEPSEEK_API_KEY ? 'env' : official.envKey ? 'file' : 'none'
+  const officialHint = official.key.length >= 4 ? 'sk-…' + official.key.slice(-4) : ''
+  const active = mode === 'official' ? official : tongji
+  const activeKey = mode === 'official' ? official.key : mode === 'tongji' ? tongji.key : official.key || tongji.key
+  return {
+    configured: Boolean(activeKey),
+    source: official.storedKey ? 'settings' : process.env.DEEPSEEK_API_KEY || process.env.AGI_API_KEY ? 'env' : activeKey ? 'file' : 'none',
+    hint: officialHint || (tongji.key.length >= 4 ? 'sk-…' + tongji.key.slice(-4) : ''),
+    mode,
+    baseUrl: active.baseUrl,
+    hostname: active.hostname,
+    prefix: active.prefix,
+    model: active.model,
+    tongjiConfigured: Boolean(tongji.key),
+    tongjiHostname: tongji.hostname,
+    tongjiModel: tongji.model,
+    officialConfigured: Boolean(official.key),
+    officialSource,
+    officialHint,
+    officialModel: official.model,
+  }
 }
 
 const KEY_PATTERN = /^sk-[A-Za-z0-9_-]{16,}$/
 
-function writeStoredKey(key) {
-  mkdirSync(USER_DATA, { recursive: true })
-  writeFileSync(KEY_FILE, key.trim(), { encoding: 'utf8', mode: 0o600 })
+function writeStoredKey(key, extraEnv = {}) {
+  const dir = userDataDir(extraEnv)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(resolve(dir, 'deepseek.key'), key.trim(), { encoding: 'utf8', mode: 0o600 })
+  tongjiCooldownUntil = 0
 }
 
-function clearStoredKey() {
+function clearStoredKey(extraEnv = {}) {
   try {
-    if (existsSync(KEY_FILE)) rmSync(KEY_FILE, { force: true })
-  } catch {
-    // 删不掉就算了
-  }
+    const file = resolve(userDataDir(extraEnv), 'deepseek.key')
+    if (existsSync(file)) rmSync(file, { force: true })
+  } catch {}
+  tongjiCooldownUntil = 0
 }
 
 function sendJson(res, status, payload) {
@@ -157,64 +206,121 @@ function sendJson(res, status, payload) {
   res.end(body)
 }
 
-function proxyDeepSeek(req, res) {
-  const key = readApiKey()
-  const provider = readProvider()
-  if (!key) {
-    sendJson(res, 401, {
-      error: {
-        message:
-          '还没配置模型 Key：打开「设置 → AI 解析」填一个，或写进 app/.env.local（AGI_API_KEY=sk-xxx）。',
-      },
-    })
+function buildCandidates(config) {
+  const { mode, tongji, official } = config
+  if (mode === 'official') {
+    return official.key ? [{ ...official, label: 'official' }] : []
+  }
+  if (mode === 'tongji') {
+    return tongji.key ? [{ ...tongji, label: 'tongji' }] : []
+  }
+  if (tongji.key && official.key) {
+    if (Date.now() < tongjiCooldownUntil) {
+      return [{ ...official, label: 'official-fallback' }]
+    }
+    return [
+      { ...tongji, label: 'tongji' },
+      { ...official, label: 'official-fallback' },
+    ]
+  }
+  if (tongji.key) return [{ ...tongji, label: 'tongji' }]
+  if (official.key) return [{ ...official, label: 'official' }]
+  return []
+}
+
+function prepareBodyForCandidate(rawBody, candidate) {
+  if (!rawBody.length) return rawBody
+  try {
+    const parsed = JSON.parse(rawBody.toString('utf8'))
+    const model = String(parsed.model || '')
+    if (candidate.kind === 'official') {
+      if (!model || !/^deepseek-(chat|reasoner|flash)$/i.test(model)) {
+        parsed.model = candidate.model
+      }
+    } else if (!model || /^deepseek-(chat|reasoner)$/i.test(model)) {
+      parsed.model = candidate.model
+    }
+    return Buffer.from(JSON.stringify(parsed), 'utf8')
+  } catch {
+    return rawBody
+  }
+}
+
+function proxyDeepSeek(req, res, extraEnv = {}) {
+  const config = readAiConfig(extraEnv)
+  const candidates = buildCandidates(config)
+  if (!candidates.length) {
+    const hint =
+      config.mode === 'official'
+        ? '还没配置 DeepSeek 官网 API Key：打开「设置 → AI 解析」填入官网 Key（sk-...）。'
+        : config.mode === 'tongji'
+          ? '还没配置同济大模型平台 Key：请检查 app/.env.local 里的 AGI_API_KEY。'
+          : '还没配置模型 Key：打开「设置 → AI 解析」填入 DeepSeek 官网 Key，或在 app/.env.local 配置同济 Key。'
+    sendJson(res, 401, { error: { message: hint } })
     return
   }
 
-  // 先把请求体读全：要改 model 字段，而且体积很小（判题 prompt 几十 KB）
   const chunks = []
   req.on('data', (chunk) => chunks.push(chunk))
   req.on('error', () => {
     if (!res.headersSent) sendJson(res, 400, { error: { message: '读取请求体失败' } })
   })
   req.on('end', () => {
-    let body = Buffer.concat(chunks)
-    // 前端按 OpenAI 官方习惯写 deepseek-chat；同济平台要它自己的模型名，
-    // 这里统一改写，前端不用关心后端是哪个平台。
-    if (body.length) {
-      try {
-        const parsed = JSON.parse(body.toString('utf8'))
-        if (!parsed.model || /^deepseek-(chat|reasoner)$/i.test(String(parsed.model))) {
-          parsed.model = provider.model
-        }
-        body = Buffer.from(JSON.stringify(parsed), 'utf8')
-      } catch {
-        // 不是 JSON 就原样转发（比如 /models）
+    const rawBody = Buffer.concat(chunks)
+    const subPath = (req.url || '/').replace(/^\/api\/deepseek/, '') || '/'
+    let clientAborted = false
+    let activeUpstream = null
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientAborted = true
+        activeUpstream?.destroy()
       }
-    }
+    })
 
-    const targetPath = provider.prefix + (req.url.replace(/^\/api\/deepseek/, '') || '/')
-    const headers = { ...req.headers }
-    delete headers.host
-    delete headers.connection
-    delete headers['content-length']
-    headers.host = provider.hostname
-    headers.authorization = 'Bearer ' + key
-    headers['content-length'] = body.length
+    const attempt = (idx) => {
+      if (clientAborted || res.headersSent) return
+      const candidate = candidates[idx]
+      const hasFallback = idx + 1 < candidates.length
+      const sendBody = prepareBodyForCandidate(rawBody, candidate)
+      const targetPath = candidate.prefix + subPath
+      const headers = {
+        'content-type': String(req.headers['content-type'] || 'application/json'),
+        authorization: 'Bearer ' + candidate.key,
+        'content-length': sendBody.length,
+        accept: String(req.headers.accept || 'text/event-stream, application/json'),
+        'accept-encoding': 'identity',
+      }
 
-    const upstream = httpsRequest(
-      {
-        hostname: provider.hostname,
-        port: 443,
+      const requester = candidate.protocol === 'http:' ? httpRequest : httpsRequest
+      const reqOptions = {
+        hostname: candidate.hostname,
+        port: candidate.port,
         path: targetPath,
         method: req.method,
         headers,
-        // 校内平台有 IPv6 记录时，走 IPv6 会绕过校园 VPN 的 IPv4 隧道 —— 强制 IPv4
-        family: 4,
         timeout: 180000,
-      },
-      (upstreamRes) => {
-        // 403「当前网络环境不支持」= 没连校园 VPN，换成一句人话
-        if (upstreamRes.statusCode === 403) {
+      }
+      if (candidate.kind === 'tongji') reqOptions.family = 4
+
+      let settled = false
+      const headerTimeoutMs = hasFallback ? TONGJI_FALLBACK_TIMEOUT_MS : 180000
+      const headerTimer = setTimeout(() => {
+        if (!settled) upstream.destroy(new Error('CONNECT_TIMEOUT'))
+      }, headerTimeoutMs)
+
+      const upstream = requester(reqOptions, (upstreamRes) => {
+        settled = true
+        clearTimeout(headerTimer)
+        const status = upstreamRes.statusCode || 502
+        const shouldFallback =
+          hasFallback && (status === 403 || status === 401 || status === 404 || status >= 500)
+        if (shouldFallback) {
+          upstreamRes.resume()
+          if (candidate.kind === 'tongji') tongjiCooldownUntil = Date.now() + TONGJI_COOLDOWN_MS
+          attempt(idx + 1)
+          return
+        }
+        if (candidate.kind === 'tongji' && status === 403) {
           const parts = []
           upstreamRes.on('data', (chunk) => parts.push(chunk))
           upstreamRes.on('end', () => {
@@ -224,41 +330,104 @@ function proxyDeepSeek(req, res) {
             } catch {
               detail = Buffer.concat(parts).toString('utf8').slice(0, 120)
             }
+            const extra = config.official.key
+              ? ''
+              : '（在「设置 → AI 解析」填入 DeepSeek 官网 Key 后，连不上 VPN 时会自动切到官网 API）'
             sendJson(res, 403, {
               error: {
                 message:
                   '连不上同济大模型平台（403）：请先连校园网 / 校园 VPN 再试。' +
-                  (detail ? ' 平台原话：' + detail : ''),
+                  (detail ? ' 平台原话：' + detail : '') +
+                  extra,
               },
             })
           })
           return
         }
-        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers)
-        // 边收边发：AI 判题/解析用的是 SSE 流式响应，不能整体缓冲
-        upstreamRes.pipe(res)
-      },
-    )
-    upstream.on('timeout', () => {
-      upstream.destroy(new Error('上游 180 秒没有响应'))
-    })
-    upstream.on('error', (error) => {
-      if (!res.headersSent) {
-        sendJson(res, 502, {
-          error: {
-            message:
-              '上游请求失败（' +
-              provider.hostname +
-              '）：' +
-              error.message +
-              '。如果是校内平台，检查校园 VPN 是否连着。',
-          },
+        if (candidate.kind === 'tongji' && status < 400) tongjiCooldownUntil = 0
+        const outHeaders = { ...upstreamRes.headers }
+        delete outHeaders.connection
+        delete outHeaders['keep-alive']
+        delete outHeaders['transfer-encoding']
+        outHeaders['cache-control'] = 'no-cache'
+        outHeaders['x-accel-buffering'] = 'no'
+        outHeaders['x-ai-provider'] = candidate.label
+        outHeaders['access-control-expose-headers'] = 'X-AI-Provider'
+        res.writeHead(status, outHeaders)
+        if (typeof res.flushHeaders === 'function') res.flushHeaders()
+        // SSE 心跳：模型思考期间上游可能几十秒才吐下一段，定时发注释行让浏览器/中间层知道连接还活着
+        let pingTimer = null
+        if (String(outHeaders['content-type'] || '').includes('text/event-stream')) {
+          pingTimer = setInterval(() => {
+            try {
+              if (!res.writableEnded) res.write(': ping\n\n')
+            } catch {
+              // 连接没了就停
+            }
+          }, 15000)
+        }
+        const stopPing = () => {
+          if (pingTimer) clearInterval(pingTimer)
+          pingTimer = null
+        }
+        res.on('close', stopPing)
+        res.on('finish', stopPing)
+        upstreamRes.on('end', stopPing)
+        upstreamRes.on('error', (error) => {
+          stopPing()
+          endAfterHeaders('上游中断：' + error.message)
         })
-      } else {
-        res.end()
+        upstreamRes.on('aborted', () => {
+          stopPing()
+          endAfterHeaders('上游连接被中断（可能超时或网络抖动）')
+        })
+        upstreamRes.pipe(res)
+      })
+      activeUpstream = upstream
+      upstream.on('timeout', () => {
+        upstream.destroy(new Error('上游 180 秒没有新数据（响应超时）'))
+      })
+      // 已经开始流式输出后上游挂了：必须给前端一个明确的结束（否则 reader.read() 永远不返回）
+      let streamClosed = false
+      const endAfterHeaders = (message) => {
+        if (streamClosed || clientAborted) return
+        streamClosed = true
+        try {
+          if (!res.writableEnded) {
+            res.write('\n\ndata: ' + JSON.stringify({ error: { message } }) + '\n\n')
+            res.write('data: [DONE]\n\n')
+            res.end()
+          }
+        } catch {
+          try { res.destroy() } catch { }
+        }
       }
-    })
-    upstream.end(body)
+      upstream.on('error', (error) => {
+        clearTimeout(headerTimer)
+        if (clientAborted) return
+        if (res.headersSent) {
+          endAfterHeaders('上游中断：' + error.message)
+          return
+        }
+        if (hasFallback) {
+          settled = true
+          if (candidate.kind === 'tongji') tongjiCooldownUntil = Date.now() + TONGJI_COOLDOWN_MS
+          attempt(idx + 1)
+          return
+        }
+        const vpnTip =
+          candidate.kind === 'tongji'
+            ? config.official.key
+              ? '。请检查校园 VPN 是否连着。'
+              : '。请检查校园 VPN，或在「设置 → AI 解析」配置 DeepSeek 官网 Key 自动备用。'
+            : ''
+        sendJson(res, 502, {
+          error: { message: `上游请求失败（${candidate.hostname}）：${error.message}${vpnTip}` },
+        })
+      })
+      upstream.end(sendBody)
+    }
+    attempt(0)
   })
 }
 
@@ -407,51 +576,53 @@ function readBody(req, limit = 64 * 1024) {
   })
 }
 
-/** 调一次最小的 chat/completions，验证 Key 能不能用 */
-function testKey(key) {
+function testCandidate(candidate, timeoutMs = 10000) {
   return new Promise((resolve) => {
     const payload = JSON.stringify({
-      model: 'deepseek-chat',
+      model: candidate.model,
       messages: [{ role: 'user', content: 'ping' }],
       max_tokens: 1,
       stream: false,
     })
-    const request = httpsRequest(
-      {
-        hostname: 'api.deepseek.com',
-        path: '/chat/completions',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(payload),
-          authorization: `Bearer ${key}`,
-        },
-        timeout: 15000,
+    const requester = candidate.protocol === 'http:' ? httpRequest : httpsRequest
+    const reqOptions = {
+      hostname: candidate.hostname,
+      port: candidate.port,
+      path: `${candidate.prefix}/chat/completions`,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(payload),
+        authorization: `Bearer ${candidate.key}`,
       },
-      (upstream) => {
-        let text = ''
-        upstream.on('data', (chunk) => {
-          text += chunk
-        })
-        upstream.on('end', () => {
-          if (upstream.statusCode === 200) {
-            resolve({ ok: true, message: '连接正常' })
-            return
-          }
-          let message = `HTTP ${upstream.statusCode}`
-          try {
-            const parsed = JSON.parse(text)
-            if (parsed?.error?.message) message = parsed.error.message
-          } catch {
-            // 保留状态码
-          }
-          resolve({ ok: false, message })
-        })
-      },
-    )
+      timeout: timeoutMs,
+    }
+    if (candidate.kind === 'tongji') reqOptions.family = 4
+    const request = requester(reqOptions, (upstream) => {
+      let text = ''
+      upstream.on('data', (chunk) => {
+        text += chunk
+      })
+      upstream.on('end', () => {
+        if (upstream.statusCode === 200) {
+          resolve({ ok: true, message: '连接正常' })
+          return
+        }
+        if (candidate.kind === 'tongji' && upstream.statusCode === 403) {
+          resolve({ ok: false, message: '未连校园网 / 校园 VPN（403）' })
+          return
+        }
+        let message = `HTTP ${upstream.statusCode}`
+        try {
+          const parsed = JSON.parse(text)
+          if (parsed?.error?.message) message = parsed.error.message
+        } catch {}
+        resolve({ ok: false, message })
+      })
+    })
     request.on('timeout', () => {
       request.destroy()
-      resolve({ ok: false, message: '连接超时（15 秒）' })
+      resolve({ ok: false, message: `连接超时（${Math.round(timeoutMs / 1000)} 秒）` })
     })
     request.on('error', (error) => resolve({ ok: false, message: '网络错误：' + error.message }))
     request.write(payload)
@@ -459,11 +630,45 @@ function testKey(key) {
   })
 }
 
-async function handleKeyApi(req, res, pathname) {
+async function runConnectionTest(config) {
+  tongjiCooldownUntil = 0
+  if (config.mode === 'official') {
+    if (!config.official.key) return { ok: false, message: '还没配置 DeepSeek 官网 API Key' }
+    const res = await testCandidate(config.official, 15000)
+    return { ok: res.ok, message: res.ok ? 'DeepSeek 官网 API 连接正常' : `官网 API 不可用：${res.message}` }
+  }
+  if (config.mode === 'tongji') {
+    if (!config.tongji.key) return { ok: false, message: '还没配置同济平台 Key' }
+    const res = await testCandidate(config.tongji, 6000)
+    return { ok: res.ok, message: res.ok ? '同济大模型平台连接正常' : `同济平台不可达：${res.message}` }
+  }
+  const tRes = config.tongji.key ? await testCandidate(config.tongji, 5000) : { ok: false, message: '未配置' }
+  const oRes = config.official.key ? await testCandidate(config.official, 12000) : { ok: false, message: '未配置' }
+  if (tRes.ok && oRes.ok) {
+    return { ok: true, message: '同济平台可用（优先使用），DeepSeek 官网备用正常' }
+  }
+  if (tRes.ok) {
+    return { ok: true, message: '同济平台可用（尚未配置 DeepSeek 官网备用 Key）' }
+  }
+  if (oRes.ok) {
+    return {
+      ok: true,
+      message: config.tongji.key
+        ? `同济平台当前不可达（${tRes.message}），已就绪 DeepSeek 官网自动接管`
+        : 'DeepSeek 官网 API 连接正常',
+    }
+  }
+  return {
+    ok: false,
+    message: `同济平台：${tRes.message}；官网 API：${oRes.message}`,
+  }
+}
+
+async function handleKeyApi(req, res, pathname, extraEnv = {}) {
   if (!pathname.startsWith('/api/key')) return false
 
   if (pathname === '/api/key' && req.method === 'GET') {
-    sendJson(res, 200, keyStatus())
+    sendJson(res, 200, keyStatus(extraEnv))
     return true
   }
 
@@ -480,29 +685,47 @@ async function handleKeyApi(req, res, pathname) {
       sendJson(res, 400, { error: { message: 'Key 格式不对（应该以 sk- 开头，后面是字母数字）' } })
       return true
     }
-    const tested = await testKey(key)
+    const { official } = readAiConfig(extraEnv)
+    const tested = await testCandidate({ ...official, key }, 15000)
     if (!tested.ok) {
-      sendJson(res, 400, { error: { message: '这个 Key 用不了：' + tested.message } })
+      sendJson(res, 400, { error: { message: '这个官网 Key 用不了：' + tested.message } })
       return true
     }
-    writeStoredKey(key)
-    sendJson(res, 200, { ok: true, ...keyStatus() })
+    writeStoredKey(key, extraEnv)
+    sendJson(res, 200, { ok: true, ...keyStatus(extraEnv) })
     return true
   }
 
   if (pathname === '/api/key' && req.method === 'DELETE') {
-    clearStoredKey()
-    sendJson(res, 200, { ok: true, ...keyStatus() })
+    clearStoredKey(extraEnv)
+    sendJson(res, 200, { ok: true, ...keyStatus(extraEnv) })
+    return true
+  }
+
+  if (pathname === '/api/key/mode' && req.method === 'POST') {
+    const body = await readBody(req)
+    let mode = ''
+    try {
+      mode = normalizeMode(String(JSON.parse(body || '{}').mode || '').trim())
+    } catch {
+      mode = ''
+    }
+    if (!mode) {
+      sendJson(res, 400, { error: { message: '无效的访问模式（只支持 auto / tongji / official）' } })
+      return true
+    }
+    writeStoredMode(mode, extraEnv)
+    sendJson(res, 200, { ok: true, ...keyStatus(extraEnv) })
     return true
   }
 
   if (pathname === '/api/key/test' && req.method === 'POST') {
-    const key = readApiKey()
-    if (!key) {
-      sendJson(res, 200, { ok: false, message: '还没有配置 Key' })
+    const config = readAiConfig(extraEnv)
+    if (!config.tongji.key && !config.official.key) {
+      sendJson(res, 200, { ok: false, message: '还没有配置任何 API Key' })
       return true
     }
-    sendJson(res, 200, await testKey(key))
+    sendJson(res, 200, await runConnectionTest(config))
     return true
   }
 
@@ -510,7 +733,28 @@ async function handleKeyApi(req, res, pathname) {
   return true
 }
 
-const server = createServer(async (req, res) => {
+export function createAiMiddleware(extraEnv = {}) {
+  return async (req, res, next) => {
+    try {
+      const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname
+      if (pathname.startsWith('/api/deepseek')) {
+        proxyDeepSeek(req, res, extraEnv)
+        return
+      }
+      if (await handleKeyApi(req, res, pathname, extraEnv)) return
+    } catch (error) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: { message: error instanceof Error ? error.message : String(error) } })
+      }
+      return
+    }
+    next?.()
+  }
+}
+
+const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+
+const server = isMain ? createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${HOST}:${PORT}`)
     if (url.pathname.startsWith('/api/deepseek')) {
@@ -553,19 +797,21 @@ const server = createServer(async (req, res) => {
       res.end(`500 ${error.message}`)
     }
   }
-})
+}) : null
 
-server.on('error', (error) => {
-  if (error.code === 'EADDRINUSE') {
-    // 端口被占用通常意味着「训练台已经在跑」（或 dev server 在跑），直接复用即可
-    console.log(`端口 ${PORT} 已被占用，直接复用现有服务`)
-    process.exit(0)
-  }
-  console.error(`服务启动失败：${error.message}`)
-  process.exit(1)
-})
+if (server) {
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      // 端口被占用通常意味着「训练台已经在跑」（或 dev server 在跑），直接复用即可
+      console.log(`端口 ${PORT} 已被占用，直接复用现有服务`)
+      process.exit(0)
+    }
+    console.error(`服务启动失败：${error.message}`)
+    process.exit(1)
+  })
 
-server.listen(PORT, HOST, () => {
-  console.log(`LeetCode 训练台已就绪 http://${HOST}:${PORT}`)
-  console.log(`静态目录：${DIST}`)
-})
+  server.listen(PORT, HOST, () => {
+    console.log(`LeetCode 训练台已就绪 http://${HOST}:${PORT}`)
+    console.log(`静态目录：${DIST}`)
+  })
+}

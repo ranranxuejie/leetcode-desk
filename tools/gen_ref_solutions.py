@@ -80,6 +80,12 @@ PROBLEM_BUDGET = 120      # 单题整体 120 秒
 MAX_REPR = 240            # 和前端 lc_session.py 的 MAX_REPR 一致，超了就只运行不判定
 MAX_EXAMPLES = 6          # 验证时最多跑几条官方示例
 
+# 和 app/src/lib/answer-order.ts 的 ORDER_FREE_NOS / DEEP_ORDER_FREE_NOS 保持一致。
+# 这些题前端会按「任意顺序都算对」比答案，所以参考解可以放心写死 expected；
+# 不在白名单里的多解题仍然只运行不判定（否则换个顺序写对的解会被判红）。
+ORDER_FREE_NOS = {"17", "22", "46", "47", "51", "93", "131", "1079"}
+DEEP_ORDER_FREE_NOS = {"15", "18", "39", "40", "49", "77", "78", "90", "216", "254"}
+
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 CALL_RE = re.compile(r"^Solution\s*\(\s*\)\s*\.\s*([A-Za-z_]\w*)\s*\(([\s\S]*)\)$")
 OPTIONAL_RE = re.compile(r"^Optional\s*\[\s*(.+?)\s*\]$", re.I)
@@ -1186,7 +1192,9 @@ SYSTEM = (
 
 def api_key() -> str:
     text = ENV.read_text(encoding="utf-8-sig")
-    m = re.search(r"DEEPSEEK_API_KEY\s*=\s*(\S+)", text)
+    # 只认行首的未注释配置；app/.env.local 里有一行注释掉的
+    # `# DEEPSEEK_API_KEY=sk-你的官方Key`，不锚行首会把占位符当 key。
+    m = re.search(r"^\s*DEEPSEEK_API_KEY\s*=\s*(\S+)", text, re.M)
     if not m:
         raise SystemExit("app/.env.local 里没有 DEEPSEEK_API_KEY")
     return m.group(1)
@@ -1409,7 +1417,12 @@ def return_may_be_none(meta: dict) -> bool:
 
 
 def edge_expected(
-    code: str, meta: dict, edge_cases: list[dict], deadline: float, order_free: bool = False
+    code: str,
+    meta: dict,
+    edge_cases: list[dict],
+    deadline: float,
+    order_free: bool = False,
+    whitelisted: bool = False,
 ) -> tuple[dict[str, str], list[str], list[str]]:
     """用可信参考解跑边界输入；返回 (expected 映射, 无期望但保留的 call, 丢弃的 call)。
 
@@ -1442,7 +1455,7 @@ def edge_expected(
         if text == "None" and not allow_none:
             run_only.append(call)
             continue
-        if order_free:
+        if order_free and not whitelisted:
             # 「任意顺序都算对」的题：只有答案本身唯一时才敢写死期望
             # （`[]` / `[[]]` / `"a"` 这种，换个顺序也变不出别的答案）
             value = parse_literal(text)
@@ -1465,7 +1478,14 @@ def finalize(
     is_hot: bool = False,
 ) -> dict:
     """跑边界输入、写结果文件、返回统计。"""
-    expected, run_only, skipped = edge_expected(code, meta, edge_cases, deadline, order_free)
+    expected, run_only, skipped = edge_expected(
+        code,
+        meta,
+        edge_cases,
+        deadline,
+        order_free,
+        str(no).strip() in ORDER_FREE_NOS | DEEP_ORDER_FREE_NOS,
+    )
 
     # 交叉校验：Hot 100 若还有第二个可信解，两条解结果不一致的边界输入就丢掉期望
     # （用例保留、不判定，而不是整条删掉）

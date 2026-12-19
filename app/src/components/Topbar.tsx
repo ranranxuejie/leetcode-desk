@@ -39,6 +39,8 @@ export function Topbar({
     if (pathname.startsWith('/tutorials/')) return ['教程', '阅读器']
     if (pathname.startsWith('/tutorials')) return ['训练台', '教程']
     if (pathname.startsWith('/review')) return ['训练台', '错题本']
+    if (pathname.startsWith('/exam/')) return ['测试', '模拟考场']
+    if (pathname.startsWith('/exam')) return ['训练台', '测试']
     if (pathname.startsWith('/stats')) return ['训练台', '统计']
     return ['训练台', '']
   }, [pathname])

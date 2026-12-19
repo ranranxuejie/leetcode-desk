@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarDays,
   ChartColumn,
+  ClipboardCheck,
   CornerDownLeft,
   ListChecks,
   PanelLeftClose,
@@ -38,6 +39,7 @@ type CommandId =
   | 'today'
   | 'problems'
   | 'review'
+  | 'exam'
   | 'stats'
   | 'tutorials'
   | 'start-review'
@@ -154,6 +156,14 @@ export function CommandPalette({
         keywords: ['错题本', '错题', '复习', 'review', 'wrong'],
         Icon: RotateCcw,
         run: go('/review'),
+      },
+      {
+        id: 'exam',
+        title: '测试',
+        sub: '模拟面试 · 华为机考 · 考试本 · ACM 模式',
+        keywords: ['测试', '考试', '考试本', '面试', '机考', 'acm', 'exam', 'test'],
+        Icon: ClipboardCheck,
+        run: go('/exam'),
       },
       {
         id: 'stats',

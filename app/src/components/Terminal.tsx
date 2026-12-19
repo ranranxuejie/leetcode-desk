@@ -1,6 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import type { ForwardRefExoticComponent, KeyboardEvent, RefAttributes } from 'react'
+import type { CSSProperties, ForwardRefExoticComponent, KeyboardEvent, RefAttributes } from 'react'
 import { Braces, Eraser, FileCode2, Loader2, RotateCcw, X } from 'lucide-react'
+import {
+  PANEL_FONT_DEFAULT,
+  PANEL_FONT_MAX,
+  PANEL_FONT_MIN,
+  panelFontEvent,
+  readPanelFont,
+  writePanelFont,
+} from '../lib/panel-font'
 import type { SessionVar, TerminalEntry, TraceOutcome } from '../lib/types'
 
 /** 历史条数上限：够翻又不至于把内存里的会话撑大 */
@@ -105,6 +113,17 @@ export const Terminal: ForwardRefExoticComponent<
    * 用递增的计数而不是布尔，是为了连按两次 Ctrl+C 也能重新开始「自动消失」的计时。
    */
   const [interruptTick, setInterruptTick] = useState(0)
+  const [termFont, setTermFont] = useState(() => readPanelFont('term'))
+
+  useEffect(() => {
+    const evName = panelFontEvent('term')
+    const onFont = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail
+      setTermFont(typeof detail === 'number' ? detail : readPanelFont('term'))
+    }
+    window.addEventListener(evName, onFont)
+    return () => window.removeEventListener(evName, onFont)
+  }, [])
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const streamRef = useRef<HTMLDivElement | null>(null)
@@ -280,7 +299,7 @@ export const Terminal: ForwardRefExoticComponent<
   const examples = exampleCommands?.length ? exampleCommands : EXAMPLES
 
   return (
-    <div className="term">
+    <div className="term" style={{ '--term-fs': `${termFont}px` } as CSSProperties}>
       <div className="term__bar">
         <button
           className="btn"
@@ -316,6 +335,37 @@ export const Terminal: ForwardRefExoticComponent<
             </span>
           ) : null}
           <span className="term__varcount">变量 {vars.length}</span>
+          <div className="ai__font-ctrl" role="group" aria-label="终端字号调节">
+            <button
+              type="button"
+              className="ai__font-btn"
+              disabled={termFont <= PANEL_FONT_MIN}
+              onClick={() => setTermFont(writePanelFont('term', termFont - 1))}
+              aria-label="缩小终端字号"
+              title="缩小终端字号（Ctrl+滚轮）"
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              className="ai__font-val"
+              onClick={() => setTermFont(writePanelFont('term', PANEL_FONT_DEFAULT))}
+              title={`终端字号 ${termFont}px，点击恢复默认 ${PANEL_FONT_DEFAULT}px`}
+              aria-label="恢复默认终端字号"
+            >
+              {termFont}px
+            </button>
+            <button
+              type="button"
+              className="ai__font-btn"
+              disabled={termFont >= PANEL_FONT_MAX}
+              onClick={() => setTermFont(writePanelFont('term', termFont + 1))}
+              aria-label="放大终端字号"
+              title="放大终端字号（Ctrl+滚轮）"
+            >
+              A+
+            </button>
+          </div>
         </div>
       </div>
 

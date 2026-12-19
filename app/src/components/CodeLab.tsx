@@ -48,6 +48,8 @@ import {
   tutorialMarkdowns,
 } from '../lib/utils'
 import { buildStarter, resolveSignature } from '../lib/starter'
+import { buildAcmCases, buildAcmStarter, judgeAcmCase } from '../lib/acm'
+import type { ExamIoMode } from '../lib/exam-core'
 import {
   buildEdgeCases,
   caseCall,
@@ -70,8 +72,29 @@ import { MOD_KEY } from '../lib/platform'
 import type { CSSProperties } from 'react'
 import { Terminal, TracePanel } from './Terminal'
 import type { TerminalHandle } from './Terminal'
-import { useAiSession } from '../lib/ai'
+import { AI_FONT_DEFAULT, readAiFont, useAiSession, writeAiFont } from '../lib/ai'
+import {
+  PANEL_FONT_DEFAULT,
+  PANEL_FONT_MAX,
+  PANEL_FONT_MIN,
+  panelFontEvent,
+  readPanelFont,
+  writePanelFont,
+} from '../lib/panel-font'
 import '../styles/lab-v2.css'
+
+type FontZone = 'editor' | 'cases' | 'console' | 'term' | 'ai'
+
+function detectFontZone(el: HTMLElement | null, activeTab: LabTab): FontZone | null {
+  if (!el) return null
+  if (el.closest('.ai')) return 'ai'
+  if (el.closest('.term')) return 'term'
+  if (el.closest('.lab__console')) return 'console'
+  if (el.closest('.lab__cases-body')) return 'cases'
+  if (el.closest('.lab__cases-head')) return activeTab === 'terminal' ? 'term' : activeTab
+  if (el.closest('.lab__editor')) return 'editor'
+  return null
+}
 
 export interface CodeLabHandle {
   loadCase: (call: string, expected: string) => void
@@ -393,10 +416,36 @@ function makeEntry(kind: TerminalEntry['kind'], text: string, ms?: number): Term
  */
 let edgeOpenMemory = false
 
+export interface CodeLabExamAdapter {
+  /** 考试本内隔离的初始代码（为空则回落到干净初始模板，绝不读 progress） */
+  initialCode?: string
+  /** 考试本内隔离的用例（为空则从官方示例生成，绝不读 progress） */
+  initialCases?: TestCase[]
+  /** 答题模式：核心代码（LeetCode）或 ACM（stdin/stdout） */
+  ioMode?: ExamIoMode
+  /** 题面分片里的 sampleTestCase（ACM 模式兜底） */
+  sampleTestCase?: string
+  onSaveCode: (code: string, isStarter: boolean) => void
+  onSaveCases: (cases: TestCase[]) => void
+  onRecordRun?: (passed: boolean | null, ms: number) => void
+  hideAi?: boolean
+  hideEdgeCases?: boolean
+  /** 考试模式彻底不提供代码模板，编辑器初始完全空白 */
+  blankStarter?: boolean
+}
+
 export const CodeLab = forwardRef<
   CodeLabHandle,
-  { problem: Problem; onRun?: (passed: boolean) => void }
->(function CodeLab({ problem, onRun }, ref) {
+  {
+    problem: Problem
+    onRun?: (passed: boolean) => void
+    exam?: CodeLabExamAdapter
+    /** 题库练习时的模式覆盖：核心代码或 ACM */
+    ioMode?: ExamIoMode
+    /** 题面分片里的 sampleTestCase（练习 ACM 模式兜底） */
+    sampleTestCase?: string
+  }
+>(function CodeLab({ problem, onRun, exam, ioMode: propIoMode, sampleTestCase }, ref) {
   const progress = useProgress()
   const { toast } = useToast()
   // 编辑器要知道当前是深色还是浅色：CodeMirror 的基线主题（选区底色等）跟着它走
@@ -439,14 +488,28 @@ export const CodeLab = forwardRef<
   )
   const handleEditorChange = useCallback((value: string) => setCode(value), [])
   const { byDoc } = useData()
+  const isExam = Boolean(exam)
+  const ioMode: ExamIoMode = exam?.ioMode ?? propIoMode ?? 'core'
+  const isAcm = ioMode === 'acm'
+  const blankStarter = Boolean(exam?.blankStarter)
+  const effectiveSample = exam?.sampleTestCase ?? sampleTestCase ?? ''
   const state = progress.stateOf(problem.no)
+  const practiceCode = isAcm ? (state.acmCode ?? '') : state.code
+  const practiceCases = isAcm ? (state.acmCases ?? []) : (state.cases ?? [])
+  const savePracticeCode = isAcm ? progress.saveAcmCode : progress.saveCode
+  const savePracticeCases = isAcm ? progress.saveAcmCases : progress.saveCases
 
   const markdowns = useMemo(() => tutorialMarkdowns(problem, byDoc), [problem, byDoc])
   const signature = useMemo(
     () => resolveSignature(problem, markdowns),
     [problem, markdowns],
   )
-  const starter = useMemo(() => buildStarter(problem, markdowns), [problem, markdowns])
+  const starter = useMemo(() => {
+    if (blankStarter) return ''
+    return isAcm
+      ? buildAcmStarter(problem, problem.params)
+      : buildStarter(problem, markdowns, isExam ? { examMode: true } : undefined)
+  }, [problem, markdowns, isAcm, isExam, blankStarter])
 
   /**
    * 判题用的返回类型：优先题面分片带进来的 LeetCode 类型名（problem.returnType），
@@ -484,6 +547,9 @@ export const CodeLab = forwardRef<
    * 并且不进用户存档（数据更新后自动跟着变）。
    */
   const buildCases = useCallback((): TestCase[] => {
+    if (isAcm) {
+      return buildAcmCases(problem, effectiveSample)
+    }
     if (isDesign) {
       return [{ id: 'case-1', call: defaultCall(), expected: '', kind: 'example' }]
     }
@@ -497,7 +563,7 @@ export const CodeLab = forwardRef<
         kind: 'example' as const,
       }
     })
-  }, [problem, signature, isDesign, defaultCall])
+  }, [problem, signature, isDesign, defaultCall, isAcm, effectiveSample])
 
   /**
    * 数据侧生成的边界用例：每次挂载都从题面分片重建，不写进存档。
@@ -511,6 +577,9 @@ export const CodeLab = forwardRef<
     [problem.statementHtml, problem.paramTypes],
   )
   const { edgeInScope, edgeOutOfScope } = useMemo(() => {
+    if (exam?.hideEdgeCases || isAcm) {
+      return { edgeInScope: [] as TestCase[], edgeOutOfScope: [] as TestCase[] }
+    }
     const all = buildEdgeCases(problem)
     if (!constraintRules.length) return { edgeInScope: all, edgeOutOfScope: [] as TestCase[] }
     const inScope: TestCase[] = []
@@ -521,7 +590,7 @@ export const CodeLab = forwardRef<
       else inScope.push(item)
     }
     return { edgeInScope: inScope, edgeOutOfScope: outOfScope }
-  }, [problem, constraintRules])
+  }, [problem, constraintRules, exam?.hideEdgeCases, isAcm])
   /** 是否把「超出题面约束」的用例也放进用例列表（默认不放，按题记住） */
   const [includeOutOfScope, setIncludeOutOfScope] = useState(
     () => loadUiFlag(`lab.edge.outOfScope.${problem.no}`),
@@ -531,11 +600,16 @@ export const CodeLab = forwardRef<
     [includeOutOfScope, edgeInScope, edgeOutOfScope],
   )
 
-  const [code, setCode] = useState(() => state.code || starter)
+  const [code, setCode] = useState(() =>
+    isExam ? exam?.initialCode ?? starter : practiceCode || starter,
+  )
   const [cases, setCases] = useState<TestCase[]>(() => {
+    if (isExam) {
+      const savedExamCases = exam?.initialCases ?? []
+      return savedExamCases.length ? savedExamCases : buildCases()
+    }
     // 旧版本/手工导入的进度可能没有 cases 字段，兜底成空数组，别让整页白屏
-    const saved = state.cases ?? []
-    const base = saved.length ? saved : buildCases()
+    const base = practiceCases.length ? practiceCases : buildCases()
     return mergeEdgeCases(base, visibleDataEdgeCases)
   })
   const [results, setResults] = useState<Record<string, CaseResult>>({})
@@ -559,6 +633,8 @@ export const CodeLab = forwardRef<
   const [booting, setBooting] = useState(false)
   /** 编辑器字号（12–20px，Ctrl+= / Ctrl+- / Ctrl+0 与设置弹窗共用一份偏好） */
   const [fontSize, setFontSize] = useState(readEditorFont)
+  const [casesFont, setCasesFont] = useState(() => readPanelFont('cases'))
+  const [consoleFont, setConsoleFont] = useState(() => readPanelFont('console'))
 
   // 编辑器 / 用例区上下分栏（拖动或双击复位）
   const rootRef = useRef<HTMLDivElement>(null)
@@ -587,10 +663,23 @@ export const CodeLab = forwardRef<
   const [tracing, setTracing] = useState(false)
 
   const ai = useAiSession(problem.no)
-  const { runCases, exec, inspect, resetSession, trace: runTrace, status, error, reset } =
-    usePythonRunner()
+  const {
+    runCases,
+    runAcmCases,
+    exec,
+    inspect,
+    resetSession,
+    trace: runTrace,
+    status,
+    error,
+    reset,
+  } = usePythonRunner()
 
-  const sessionId = problem.no
+  const sessionId = isExam
+    ? `exam-${problem.no}-${ioMode}`
+    : isAcm
+      ? `acm-${problem.no}`
+      : problem.no
   const sessionReadyRef = useRef(false)
   const terminalRef = useRef<TerminalHandle>(null)
   /** 模板态提示后把焦点送回编辑器（CodeMirror 的实例挂在 ref.view 上） */
@@ -599,8 +688,17 @@ export const CodeLab = forwardRef<
   codeRef.current = code
   const casesRef = useRef(cases)
   casesRef.current = cases
-  const saveCodeRef = useRef(progress.saveCode)
-  saveCodeRef.current = progress.saveCode
+  const saveCodeOnUnmount = (nextCode: string) => {
+    if (exam) {
+      const baseline = exam.initialCode ?? starter
+      if (nextCode === baseline && !exam.initialCode) return
+      exam.onSaveCode(nextCode, isUntouchedStarter(nextCode, starter))
+    } else {
+      savePracticeCode(problem.no, nextCode)
+    }
+  }
+  const saveCodeRef = useRef(saveCodeOnUnmount)
+  saveCodeRef.current = saveCodeOnUnmount
   const runningRef = useRef(running)
   runningRef.current = running
   const untouchedRef = useRef(untouched)
@@ -608,7 +706,19 @@ export const CodeLab = forwardRef<
   /** 「运行」的稳定入口：键盘 Ctrl+Enter 和 imperative handle 都走它 */
   const runRef = useRef<() => void>(() => {})
   /** 字号快捷键的稳定入口（window 监听只挂一次，不跟着 render 重建） */
-  const fontRef = useRef({ bump: (_delta: number) => {}, reset: () => {} })
+  const fontRef = useRef({
+    bump: (_delta: number, _zone?: FontZone, _silent?: boolean) => {},
+    reset: (_zone?: FontZone) => {},
+  })
+  const tabRef = useRef<LabTab>(tab)
+  useEffect(() => {
+    tabRef.current = tab
+  }, [tab])
+  const wheelAccumRef = useRef<{ zone: FontZone | ''; sum: number; at: number }>({
+    zone: '',
+    sum: 0,
+    at: 0,
+  })
 
   /**
    * 把焦点送回编辑器。CodeMirror 的 view 要等一帧才挂上，
@@ -631,7 +741,11 @@ export const CodeLab = forwardRef<
 
   useEffect(() => {
     // 只存官方示例 + 用户自己加的用例；数据边界用例每次打开都重建
-    if (!state.cases.length) progress.saveCases(problem.no, persistableCases(cases))
+    if (exam) {
+      if (!exam.initialCases?.length) exam.onSaveCases(persistableCases(cases))
+      return
+    }
+    if (!practiceCases.length) savePracticeCases(problem.no, persistableCases(cases))
     // 只在首次挂载时补写默认用例
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -645,8 +759,24 @@ export const CodeLab = forwardRef<
       const detail = (event as CustomEvent<number>).detail
       setFontSize(typeof detail === 'number' ? clampEditorFont(detail) : readEditorFont())
     }
+    const casesEv = panelFontEvent('cases')
+    const consoleEv = panelFontEvent('console')
+    const onCasesFont = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail
+      setCasesFont(typeof detail === 'number' ? detail : readPanelFont('cases'))
+    }
+    const onConsoleFont = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail
+      setConsoleFont(typeof detail === 'number' ? detail : readPanelFont('console'))
+    }
     window.addEventListener(EDITOR_FONT_EVENT, onFont)
-    return () => window.removeEventListener(EDITOR_FONT_EVENT, onFont)
+    window.addEventListener(casesEv, onCasesFont)
+    window.addEventListener(consoleEv, onConsoleFont)
+    return () => {
+      window.removeEventListener(EDITOR_FONT_EVENT, onFont)
+      window.removeEventListener(casesEv, onCasesFont)
+      window.removeEventListener(consoleEv, onConsoleFont)
+    }
   }, [])
 
   // 字号变了要让 CodeMirror 重新量行高（光标 / 折叠 / 滚动位置都按行高算），
@@ -670,11 +800,15 @@ export const CodeLab = forwardRef<
     return () => window.clearTimeout(timer)
   }, [problem.no, focusEditorNow])
 
+  const savedCodeBaseline = isExam ? exam?.initialCode ?? starter : practiceCode
   useEffect(() => {
-    if (code === state.code) return
-    const timer = window.setTimeout(() => progress.saveCode(problem.no, code), 450)
+    if (code === savedCodeBaseline) return
+    const timer = window.setTimeout(() => {
+      if (exam) exam.onSaveCode(code, isUntouchedStarter(code, starter))
+      else savePracticeCode(problem.no, code)
+    }, 450)
     return () => window.clearTimeout(timer)
-  }, [code, problem.no, progress, state.code])
+  }, [code, problem.no, savePracticeCode, savedCodeBaseline, exam, starter])
 
   // 一动代码就撤掉「还没开始写」的提示，连同那批占位结果（ok 全是 null，是上一次模板运行的快照）。
   // 只依赖 code：untouched 自己变 true 时不能触发，否则刚跑完就被清掉。
@@ -693,14 +827,16 @@ export const CodeLab = forwardRef<
 
   useEffect(() => {
     return () => {
-      saveCodeRef.current(problem.no, codeRef.current)
+      saveCodeRef.current(codeRef.current)
     }
   }, [problem.no])
 
   const persistCases = (next: TestCase[]) => {
     setCases(next)
     // 数据边界用例不进存档：否则数据侧下次更新边界用例，用户存档里的旧版本会串味
-    progress.saveCases(problem.no, persistableCases(next))
+    const cleaned = persistableCases(next)
+    if (exam) exam.onSaveCases(cleaned)
+    else savePracticeCases(problem.no, cleaned)
   }
 
   /** 用一组「存档层」的用例重置列表，边界用例再合并回末尾（「示例」按钮走这条） */
@@ -716,7 +852,7 @@ export const CodeLab = forwardRef<
     const next = !includeOutOfScope
     setIncludeOutOfScope(next)
     saveUiFlag(`lab.edge.outOfScope.${problem.no}`, next)
-    const saved = progress.stateOf(problem.no).cases ?? []
+    const saved = exam ? (exam.initialCases ?? []) : (progress.stateOf(problem.no).cases ?? [])
     const base = saved.length ? saved : buildCases()
     const merged = mergeEdgeCases(base, next ? [...edgeInScope, ...edgeOutOfScope] : edgeInScope)
     setCases(merged)
@@ -729,7 +865,7 @@ export const CodeLab = forwardRef<
       ...casesRef.current,
       {
         id: `case-${Date.now()}-${casesRef.current.length}`,
-        call: call || defaultCall(),
+        call: call || (isAcm ? '' : defaultCall()),
         expected,
         // 自造用例单独记一类：统计里不能再算进「官方示例」（专家画像 F12）
         kind: 'mine' as const,
@@ -769,7 +905,8 @@ export const CodeLab = forwardRef<
       // 参考代码常省略 import / 节点定义，补齐后再进编辑器，点运行就能跑
       const prepared = ensureImports(next)
       setCode(prepared)
-      progress.saveCode(problem.no, prepared)
+      if (exam) exam.onSaveCode(prepared, isUntouchedStarter(prepared, starter))
+      else savePracticeCode(problem.no, prepared)
       // 换了一份代码，之前跑出来的会话（已导入的 Solution）就过期了，下次运行重新导入
       sessionReadyRef.current = false
       // 等 React 把新内容送进 CodeMirror 再滚回顶部并聚焦，否则滚的是旧文档
@@ -785,7 +922,7 @@ export const CodeLab = forwardRef<
       })
       toast('已载入，点运行试试', 'success')
     },
-    [problem.no, progress, toast],
+    [problem.no, savePracticeCode, toast, exam, starter],
   )
 
   /** 给自造用例起名 / 改名（空名字等于没名字，不占地方） */
@@ -802,6 +939,7 @@ export const CodeLab = forwardRef<
    * 只提示、不自动改 —— 用户可能就是想调别的函数。
    */
   const methodMismatches = useMemo(() => {
+    if (isAcm) return []
     const expected = signature.method
     if (!expected || expected === '__init__') return []
     const out: { id: string; found: string }[] = []
@@ -812,7 +950,7 @@ export const CodeLab = forwardRef<
       out.push({ id: item.id, found })
     }
     return out
-  }, [cases, signature.method])
+  }, [cases, signature.method, isAcm])
 
   const mismatchById = useMemo(
     () => new Map(methodMismatches.map((entry) => [entry.id, entry.found])),
@@ -843,23 +981,79 @@ export const CodeLab = forwardRef<
   }
 
   const bumpFont = useCallback(
-    (delta: number) => {
-      // 以 localStorage 里的当前值为准，避免闭包里拿到上一次的字号
+    (delta: number, zone: FontZone = 'editor', silent = false) => {
+      if (zone === 'ai') {
+        const next = writeAiFont(readAiFont() + delta)
+        if (!silent) toast(`AI 解析字号 ${next}px`)
+        return
+      }
+      if (zone === 'cases' || zone === 'console' || zone === 'term') {
+        const next = writePanelFont(zone, readPanelFont(zone) + delta)
+        if (zone === 'cases') setCasesFont(next)
+        if (zone === 'console') setConsoleFont(next)
+        if (!silent) toast(`${zone === 'cases' ? '用例' : zone === 'console' ? '控制台' : '终端'}字号 ${next}px`)
+        return
+      }
       const next = writeEditorFont(readEditorFont() + delta)
       setFontSize(next)
-      toast(`编辑器字号 ${next}px`)
+      if (!silent) toast(`编辑器字号 ${next}px`)
     },
     [toast],
   )
 
-  const resetFont = useCallback(() => {
-    const next = writeEditorFont(EDITOR_FONT_DEFAULT)
-    setFontSize(next)
-    toast(`编辑器字号已复位 ${EDITOR_FONT_DEFAULT}px`)
-  }, [toast])
+  const resetFont = useCallback(
+    (zone: FontZone = 'editor') => {
+      if (zone === 'ai') {
+        writeAiFont(AI_FONT_DEFAULT)
+        toast(`AI 解析字号已复位 ${AI_FONT_DEFAULT}px`)
+        return
+      }
+      if (zone === 'cases' || zone === 'console' || zone === 'term') {
+        const next = writePanelFont(zone, PANEL_FONT_DEFAULT)
+        if (zone === 'cases') setCasesFont(next)
+        if (zone === 'console') setConsoleFont(next)
+        toast(`${zone === 'cases' ? '用例' : zone === 'console' ? '控制台' : '终端'}字号已复位 ${PANEL_FONT_DEFAULT}px`)
+        return
+      }
+      const next = writeEditorFont(EDITOR_FONT_DEFAULT)
+      setFontSize(next)
+      toast(`编辑器字号已复位 ${EDITOR_FONT_DEFAULT}px`)
+    },
+    [toast],
+  )
 
-  // window 上的 keydown 只挂一次，用 ref 拿到最新的回调（不然每次 render 都要重挂）
-  fontRef.current = { bump: bumpFont, reset: resetFont }
+  useEffect(() => {
+    fontRef.current = { bump: bumpFont, reset: resetFont }
+  }, [bumpFont, resetFont])
+
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.deltaY === 0) return
+      const zone = detectFontZone(event.target as HTMLElement | null, tabRef.current)
+      if (!zone) return
+      event.preventDefault()
+      const now = performance.now()
+      const acc = wheelAccumRef.current
+      if (
+        acc.zone !== zone ||
+        now - acc.at > 260 ||
+        (acc.sum !== 0 && Math.sign(acc.sum) !== Math.sign(event.deltaY))
+      ) {
+        acc.zone = zone
+        acc.sum = 0
+      }
+      acc.at = now
+      acc.sum += event.deltaY
+      if (Math.abs(acc.sum) < 40) return
+      const step = acc.sum < 0 ? 1 : -1
+      acc.sum = 0
+      fontRef.current.bump(step, zone, true)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
 
   const runAll = async () => {
     if (runningRef.current) return
@@ -892,7 +1086,7 @@ export const CodeLab = forwardRef<
         }, {}),
       )
       // 不切 tab：停在用户正在看的那一页（用例 tab 会显示中性提示，控制台也有自己的文案）
-      toast('模板还没改，先写实现再运行')
+      toast(blankStarter ? '代码为空，请先编写完整实现再运行' : '模板还没改，先写实现再运行')
       focusEditorNow()
       return
     }
@@ -905,36 +1099,44 @@ export const CodeLab = forwardRef<
     setTrace(null)
     const started = Date.now()
     try {
-      const outcome = await runCases(
-        code,
-        cases.map((item) => ({ id: item.id, call: wrapCall(item.call) })),
-        sessionId,
-        prelude,
-      )
+      const outcome = isAcm
+        ? await runAcmCases(
+            code,
+            cases.map((item) => ({ id: item.id, stdin: item.call })),
+            sessionId,
+          )
+        : await runCases(
+            code,
+            cases.map((item) => ({ id: item.id, call: wrapCall(item.call) })),
+            sessionId,
+            prelude,
+          )
       const next: Record<string, CaseResult> = {}
       outcome.cases.forEach((item) => {
         const source = cases.find((entry) => entry.id === item.id)
         const expected = source?.expected ?? ''
-        // 判题规则收在 cases.judgeCase 里：有期望比输出；没期望则「抛异常 / 类型不符」都算失败
-        const verdict = judgeCase({
-          call: source?.call ?? '',
-          expected,
-          repr: item.repr,
-          error: item.error,
-          // 设计题只给一条构造调用（`LRUCache(2)`），返回值是实例，类型检查没有意义
-          returnType: isDesign ? '' : judgeReturnType,
-          inPlace: Boolean(problem.inPlace),
-          kind: source?.kind === 'edge' ? 'edge' : 'example',
-          problemNo: problem.no,
-          extreme: source?.extreme === true,
-          outOfConstraint: source?.outOfConstraint === true,
-        })
+        // 判题规则：ACM 模式按 stdout 比对，核心代码模式走 cases.judgeCase
+        const verdict = isAcm
+          ? judgeAcmCase(item.stdout, expected, item.error, problem.no, source?.expectEmpty === true)
+          : judgeCase({
+              call: source?.call ?? '',
+              expected,
+              repr: item.repr,
+              error: item.error,
+              // 设计题只给一条构造调用（`LRUCache(2)`），返回值是实例，类型检查没有意义
+              returnType: isDesign ? '' : judgeReturnType,
+              inPlace: Boolean(problem.inPlace),
+              kind: source?.kind === 'edge' ? 'edge' : 'example',
+              problemNo: problem.no,
+              extreme: source?.extreme === true,
+              outOfConstraint: source?.outOfConstraint === true,
+            })
         next[item.id] = {
           ok: verdict.ok,
           soft: verdict.soft,
           orderFree: verdict.orderFree,
           reason: verdict.reason,
-          repr: item.repr,
+          repr: isAcm ? item.stdout.trim() : item.repr,
           expected,
           stdout: item.stdout,
           stderr: item.stderr,
@@ -972,7 +1174,12 @@ export const CodeLab = forwardRef<
           }ms · 会话里已有 ${outcome.vars?.length ?? 0} 个变量，可以在终端里继续查`,
         ),
       )
-      progress.recordRun(problem.no, passedOrNull, Date.now() - started)
+      if (exam) {
+        exam.onSaveCode(code, isUntouchedStarter(code, starter))
+        exam.onRecordRun?.(passedOrNull, Date.now() - started)
+      } else {
+        progress.recordRun(problem.no, passedOrNull, Date.now() - started)
+      }
       if (judged.length) {
         setOutcome(hardTotal ? 'fail' : softTotal ? null : allPassed ? 'pass' : 'fail')
         window.setTimeout(() => setOutcome(null), 1500)
@@ -1040,25 +1247,26 @@ export const CodeLab = forwardRef<
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey
-      // 字号快捷键放在 .term 判断之前：终端里也允许调字号
+      const target = event.target as HTMLElement | null
+      // 字号快捷键放在 .term 判断之前：终端/用例/控制台/AI 里也允许调字号
       if (mod && !event.altKey) {
+        const zone = detectFontZone(target, tabRef.current) ?? 'editor'
         if (event.key === '=' || event.key === '+') {
           event.preventDefault()
-          fontRef.current.bump(1)
+          fontRef.current.bump(1, zone)
           return
         }
         if (event.key === '-' || event.key === '_') {
           event.preventDefault()
-          fontRef.current.bump(-1)
+          fontRef.current.bump(-1, zone)
           return
         }
         if (event.key === '0') {
           event.preventDefault()
-          fontRef.current.reset()
+          fontRef.current.reset(zone)
           return
         }
       }
-      const target = event.target as HTMLElement | null
       // 终端自己管 Enter / Ctrl+Enter，全局快捷键不能抢（否则一条命令会执行两次）
       if (target?.closest('.term')) return
       if (mod && event.key === 'Enter') {
@@ -1457,19 +1665,35 @@ export const CodeLab = forwardRef<
           ) : (
             <span className="case__tag case__tag--ghost" aria-hidden="true" />
           )}
-          <span className="case__label">调用</span>
-          <input
-            className="case__field"
-            aria-label={`第 ${index + 1} 条用例的调用表达式`}
-            value={item.call}
-            spellCheck={false}
-            onChange={(e) =>
-              persistCases(
-                cases.map((c) => (c.id === item.id ? { ...c, call: e.target.value } : c)),
-              )
-            }
-            placeholder={`Solution().${signature.method}(...)`}
-          />
+          <span className="case__label">{isAcm ? '输入' : '调用'}</span>
+          {isAcm ? (
+            <textarea
+              className="case__field case__field--multi"
+              rows={2}
+              aria-label={`第 ${index + 1} 条用例的标准输入`}
+              value={item.call}
+              spellCheck={false}
+              onChange={(e) =>
+                persistCases(
+                  cases.map((c) => (c.id === item.id ? { ...c, call: e.target.value } : c)),
+                )
+              }
+              placeholder="每行一个参数（标准输入 stdin）"
+            />
+          ) : (
+            <input
+              className="case__field"
+              aria-label={`第 ${index + 1} 条用例的调用表达式`}
+              value={item.call}
+              spellCheck={false}
+              onChange={(e) =>
+                persistCases(
+                  cases.map((c) => (c.id === item.id ? { ...c, call: e.target.value } : c)),
+                )
+              }
+              placeholder={`Solution().${signature.method}(...)`}
+            />
+          )}
           {result ? (
             <span className={`case__result case__result--${tone}`}>
               {result.ok === true ? <Check /> : null}
@@ -1484,14 +1708,16 @@ export const CodeLab = forwardRef<
                     : '已运行 · 未设期望'}
             </span>
           ) : null}
-          <button
-            className="case__trace"
-            onClick={() => void startTrace(item.call)}
-            disabled={tracing}
-            title="单步追踪：逐行看局部变量"
-          >
-            <Bug />
-          </button>
+          {!isAcm ? (
+            <button
+              className="case__trace"
+              onClick={() => void startTrace(item.call)}
+              disabled={tracing}
+              title="单步追踪：逐行看局部变量"
+            >
+              <Bug />
+            </button>
+          ) : null}
           {isDataEdgeCase(item) ? (
             // 数据生成的边界用例删了也会在下次打开时回来，别给假承诺
             <button
@@ -1516,18 +1742,40 @@ export const CodeLab = forwardRef<
           <span className="case__no" />
           <span className="case__tag case__tag--ghost" aria-hidden="true" />
           <span className="case__label">期望</span>
-          <input
-            className="case__field"
-            aria-label={`第 ${index + 1} 条用例的期望输出`}
-            value={item.expected}
-            spellCheck={false}
-            onChange={(e) =>
-              persistCases(
-                cases.map((c) => (c.id === item.id ? { ...c, expected: e.target.value } : c)),
-              )
-            }
-            placeholder="留空则只看输出，但抛异常 / 类型不符仍判失败"
-          />
+          {isAcm ? (
+            <textarea
+              className="case__field case__field--multi"
+              rows={2}
+              aria-label={`第 ${index + 1} 条用例的期望输出`}
+              value={item.expected}
+              spellCheck={false}
+              onChange={(e) =>
+                persistCases(
+                  cases.map((c) =>
+                    c.id === item.id ? { ...c, expected: e.target.value, expectEmpty: false } : c,
+                  ),
+                )
+              }
+              placeholder={
+                item.expectEmpty
+                  ? '期望空输出（已设为严格判空）'
+                  : '期望标准输出 stdout（留空则只运行不判）'
+              }
+            />
+          ) : (
+            <input
+              className="case__field"
+              aria-label={`第 ${index + 1} 条用例的期望输出`}
+              value={item.expected}
+              spellCheck={false}
+              onChange={(e) =>
+                persistCases(
+                  cases.map((c) => (c.id === item.id ? { ...c, expected: e.target.value } : c)),
+                )
+              }
+              placeholder="留空则只看输出，但抛异常 / 类型不符仍判失败"
+            />
+          )}
         </div>
         {mismatch ? (
           <div className="case__warn" role="status">
@@ -1582,6 +1830,11 @@ export const CodeLab = forwardRef<
               <span style={{ color: 'var(--danger-text)' }}>
                 {result.error.split('\n').slice(-2).join(' ')}
               </span>
+            ) : result.repr.includes('\n') ? (
+              <div className="case__actual--pre">
+                <span>实际输出：</span>
+                <pre>{result.repr}</pre>
+              </div>
             ) : (
               <>
                 实际：<strong>{result.repr || '（空）'}</strong>
@@ -1605,15 +1858,20 @@ export const CodeLab = forwardRef<
         {item.kind === 'edge' ? <span className="console__tag">边界</span> : null}
         {item.kind === 'mine' ? <span className="console__tag console__tag--mine">自造</span> : null}
         {item.name ? <span className="console__name">{item.name}</span> : null}
-        <span className="dim"> · {result.ms}ms · {item.call}</span>
-        <button
-          className="console__trace"
-          onClick={() => void startTrace(item.call)}
-          disabled={tracing}
-          title="单步追踪这条用例，逐行看局部变量"
-        >
-          <Bug /> 追踪
-        </button>
+        <span className="dim">
+          {' '}
+          · {result.ms}ms · {isAcm ? `stdin ${item.call.split('\n').length} 行` : item.call}
+        </span>
+        {!isAcm ? (
+          <button
+            className="console__trace"
+            onClick={() => void startTrace(item.call)}
+            disabled={tracing}
+            title="单步追踪这条用例，逐行看局部变量"
+          >
+            <Bug /> 追踪
+          </button>
+        ) : null}
         {result.ok === false && result.reason ? (
           <div className="console__why">判失败：{reasonLabel(result)}</div>
         ) : null}
@@ -1633,14 +1891,16 @@ export const CodeLab = forwardRef<
       style={
         {
           '--lab-cases-h': `${casesPct}%`,
-          // 编辑器字号：用户设置值以 inline style 覆盖 --fs-code 基准（12–20px）
+          // 编辑器与各面板字号：支持按鼠标所在区域 Ctrl+滚轮 或栏内按钮单独调节
           '--lab-code-fs': `${fontSize}px`,
+          '--lab-cases-fs': `${casesFont}px`,
+          '--lab-console-fs': `${consoleFont}px`,
         } as CSSProperties
       }
     >
       <div className="lab__head">
-        <span className="lab__title">代码实验室</span>
-        <span className="lab__lang">Python 3</span>
+        <span className="lab__title">{isExam ? '考场代码台' : '代码实验室'}</span>
+        <span className="lab__lang">{isAcm ? 'Python 3 · ACM' : 'Python 3'}</span>
         <span className="lab__status" data-tone={status === 'error' ? 'error' : 'ok'}>
           {loadingRuntime || running ? <span className="spinner" /> : null}
           {statusText}
@@ -1652,11 +1912,12 @@ export const CodeLab = forwardRef<
           className="btn"
           onClick={() => {
             setCode(starter)
-            progress.saveCode(problem.no, starter)
+            if (exam) exam.onSaveCode(starter, true)
+            else savePracticeCode(problem.no, starter)
             sessionReadyRef.current = false
-            toast('已恢复初始模板')
+            toast(blankStarter ? '已清空代码' : '已恢复初始模板')
           }}
-          title="恢复初始模板"
+          title={blankStarter ? '清空当前代码' : '恢复初始模板'}
         >
           <RotateCcw />
         </button>
@@ -1748,20 +2009,22 @@ export const CodeLab = forwardRef<
             终端
             {vars.length ? <span className="count">{vars.length}</span> : null}
           </button>
-          <button
-            className={`lab__tab${tab === 'ai' ? ' active' : ''}`}
-            onClick={() => setTab('ai')}
-            title="让 DeepSeek 批改这段代码"
-          >
-            AI 判题
-            {ai.verdict ? (
-              <span className="count">
-                {ai.verdict === 'pass' ? '通过' : ai.verdict === 'fail' ? '有错' : '待定'}
-              </span>
-            ) : ai.busy ? (
-              <span className="count">…</span>
-            ) : null}
-          </button>
+          {!exam?.hideAi ? (
+            <button
+              className={`lab__tab${tab === 'ai' ? ' active' : ''}`}
+              onClick={() => setTab('ai')}
+              title="AI 判题与提问（DeepSeek）"
+            >
+              AI 判题
+              {ai.verdict ? (
+                <span className="count">
+                  {ai.verdict === 'pass' ? '通过' : ai.verdict === 'fail' ? '未通过' : '待定'}
+                </span>
+              ) : ai.busy ? (
+                <span className="count">…</span>
+              ) : null}
+            </button>
+          ) : null}
           {resultsList.length ? (
             <span
               className="lab__summary"
@@ -1782,6 +2045,37 @@ export const CodeLab = forwardRef<
           <div className="lab__cases-tools">
             {tab === 'cases' ? (
               <>
+                <div className="ai__font-ctrl" role="group" aria-label="用例字号调节">
+                  <button
+                    type="button"
+                    className="ai__font-btn"
+                    disabled={casesFont <= PANEL_FONT_MIN}
+                    onClick={() => setCasesFont(writePanelFont('cases', casesFont - 1))}
+                    aria-label="缩小用例字号"
+                    title="缩小用例字号（Ctrl+滚轮）"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    className="ai__font-val"
+                    onClick={() => setCasesFont(writePanelFont('cases', PANEL_FONT_DEFAULT))}
+                    title={`用例字号 ${casesFont}px，点击恢复默认 ${PANEL_FONT_DEFAULT}px`}
+                    aria-label="恢复默认用例字号"
+                  >
+                    {casesFont}px
+                  </button>
+                  <button
+                    type="button"
+                    className="ai__font-btn"
+                    disabled={casesFont >= PANEL_FONT_MAX}
+                    onClick={() => setCasesFont(writePanelFont('cases', casesFont + 1))}
+                    aria-label="放大用例字号"
+                    title="放大用例字号（Ctrl+滚轮）"
+                  >
+                    A+
+                  </button>
+                </div>
                 <button
                   className="btn"
                   onClick={() => {
@@ -1793,24 +2087,59 @@ export const CodeLab = forwardRef<
                 >
                   <RotateCcw /> 示例
                 </button>
-                <button className="btn" onClick={addEdgeCases} title="按签名推几条边界用例">
-                  <Wand2 /> 边界
-                </button>
+                {!exam?.hideEdgeCases && !isAcm ? (
+                  <button className="btn" onClick={addEdgeCases} title="按签名推几条边界用例">
+                    <Wand2 /> 边界
+                  </button>
+                ) : null}
                 <button className="btn" onClick={() => addCase()}>
                   <Plus /> 用例
                 </button>
               </>
             ) : tab === 'console' ? (
-              <button
-                className="btn"
-                onClick={() => {
-                  setResults({})
-                  setTrace(null)
-                }}
-                title="清空控制台"
-              >
-                <Trash2 /> 清空
-              </button>
+              <>
+                <div className="ai__font-ctrl" role="group" aria-label="控制台字号调节">
+                  <button
+                    type="button"
+                    className="ai__font-btn"
+                    disabled={consoleFont <= PANEL_FONT_MIN}
+                    onClick={() => setConsoleFont(writePanelFont('console', consoleFont - 1))}
+                    aria-label="缩小控制台字号"
+                    title="缩小控制台字号（Ctrl+滚轮）"
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    className="ai__font-val"
+                    onClick={() => setConsoleFont(writePanelFont('console', PANEL_FONT_DEFAULT))}
+                    title={`控制台字号 ${consoleFont}px，点击恢复默认 ${PANEL_FONT_DEFAULT}px`}
+                    aria-label="恢复默认控制台字号"
+                  >
+                    {consoleFont}px
+                  </button>
+                  <button
+                    type="button"
+                    className="ai__font-btn"
+                    disabled={consoleFont >= PANEL_FONT_MAX}
+                    onClick={() => setConsoleFont(writePanelFont('console', consoleFont + 1))}
+                    aria-label="放大控制台字号"
+                    title="放大控制台字号（Ctrl+滚轮）"
+                  >
+                    A+
+                  </button>
+                </div>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setResults({})
+                    setTrace(null)
+                  }}
+                  title="清空控制台"
+                >
+                  <Trash2 /> 清空
+                </button>
+              </>
             ) : null}
           </div>
         </div>
@@ -1849,7 +2178,13 @@ export const CodeLab = forwardRef<
               <div className="lab__untouched" role="status">
                 <Info />
                 <span>
-                  还没开始写 —— 先实现 <code>{signature.method}</code>，再点运行。下面是官方示例，可以先在纸上走一遍。
+                  {blankStarter
+                    ? isAcm
+                      ? '代码为空 —— 考场不提供代码模板，请自行读取 sys.stdin 并 print 输出结果。'
+                      : `代码为空 —— 考场不提供代码模板，请自行定义 class Solution 与 ${signature.method} 方法。`
+                    : isAcm
+                      ? '还没开始写 —— 先在 solve() 里读取 sys.stdin 并 print 输出，再点运行。'
+                      : `还没开始写 —— 先实现 ${signature.method}，再点运行。下面是官方示例，可以先在纸上走一遍。`}
                 </span>
               </div>
             ) : null}
@@ -2032,22 +2367,22 @@ export const CodeLab = forwardRef<
             onClear={() => setEntries([])}
             onInterrupt={interruptRun}
           />
-        ) : (
+        ) : !exam?.hideAi ? (
           <AiReview problem={problem} code={code} run={runSummary} />
-        )}
+        ) : null}
       </div>
 
       <div className="lab__hint">
         <span>
           代码自动保存 · <span className="kbd">{MOD_KEY} Enter</span> 运行 ·{' '}
-          <span className="kbd">{MOD_KEY} `</span> 终端 · 结果按字面比对
+          <span className="kbd">{MOD_KEY} `</span> 终端 · <span className="kbd">{MOD_KEY} 滚轮</span> 调各区字号
         </span>
         <span className="mono lab__hint-right">
-          {/* 字号读数兼复位按钮：Ctrl+= / Ctrl+- / Ctrl+0 改了这里立刻能看见 */}
+          {/* 字号读数兼复位按钮：Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+滚轮改了这里立刻能看见 */}
           <button
             className="lab__fs"
-            onClick={resetFont}
-            title={`编辑器字号 ${fontSize}px（${MOD_KEY} + = 调大 · ${MOD_KEY} + - 调小 · ${MOD_KEY} + 0 复位）`}
+            onClick={() => resetFont('editor')}
+            title={`编辑器字号 ${fontSize}px（${MOD_KEY} + 滚轮 / ${MOD_KEY} + = / - 调字号，点击复位）`}
             aria-label={`编辑器字号 ${fontSize}px，点击复位`}
           >
             {fontSize}px

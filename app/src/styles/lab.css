@@ -931,6 +931,7 @@
 .ai__bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-3);
@@ -1074,7 +1075,8 @@
 /* AI 回复是阅读型内容，但仍落在 code 材质里：字距/行高按阅读规则，颜色用 code 表面 */
 .ai__md .prose {
   max-width: none;
-  font-size: var(--fs-sm);
+  font-family: var(--ai-font, var(--font-ui));
+  font-size: var(--ai-fs, var(--fs-md));
   line-height: var(--lh-loose);
   color: var(--text-2);
 }
@@ -1084,7 +1086,8 @@
 .ai__md .prose h3,
 .ai__md .prose h4 {
   margin: var(--sp-3) 0 var(--sp-1);
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: 1.12em;
   color: var(--text-1);
 }
 
@@ -1098,7 +1101,7 @@
 }
 
 .ai__md .prose code {
-  font-size: var(--fs-xs);
+  font-size: 0.9em;
   color: var(--accent-text-soft);
   background: var(--bg-code-3);
   border: none;
@@ -1108,6 +1111,7 @@
 /* 嵌在阅读区里的代码块：同背景，圆角 --r-sm，不再加内阴影（规范 §7.7） */
 .ai__md .prose pre {
   padding: var(--sp-2) var(--sp-3);
+  font-size: 0.92em;
   overflow: auto;
   background: var(--bg-code);
   border: 1px solid var(--border-code);
@@ -1115,6 +1119,7 @@
 }
 
 .ai__md .prose pre code {
+  font-size: 1em;
   color: var(--text-1);
   background: none;
 }
@@ -1132,8 +1137,10 @@
   border-top: 1px solid var(--border-code);
 }
 
-.ai__md .prose table {
-  font-size: var(--fs-xs);
+.ai__md .prose table,
+.ai__md .prose th,
+.ai__md .prose td {
+  font-size: 0.92em;
 }
 
 .ai__md .prose th,
@@ -1325,4 +1332,10 @@
 
 .lab__edge-scope-btn:hover {
   background: var(--accent-wash);
+}
+
+/* 等待时的已等待秒数 / 思考字数：淡一点，别抢眼 */
+.ai__elapsed {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }

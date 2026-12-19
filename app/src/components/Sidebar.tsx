@@ -1,8 +1,9 @@
 ﻿import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { BarChart3, BookOpen, Home, Library, RotateCcw } from 'lucide-react'
+import { BarChart3, BookOpen, ClipboardCheck, Home, Library, RotateCcw } from 'lucide-react'
 import { useData } from '../lib/data'
+import { useExams } from '../lib/exam-store'
 import { useProgress } from '../lib/progress'
 import { isDue } from '../lib/utils'
 import { loadUiNumber, saveUiNumber } from '../lib/ui'
@@ -15,11 +16,13 @@ const NAV = [
   { to: '/problems', label: '题库', icon: Library },
   { to: '/tutorials', label: '教程', icon: BookOpen },
   { to: '/review', label: '错题本', icon: RotateCcw },
+  { to: '/exam', label: '测试', icon: ClipboardCheck },
   { to: '/stats', label: '统计', icon: BarChart3 },
 ]
 
 export function Sidebar() {
   const { problems, tutorials } = useData()
+  const { books } = useExams()
   const { data } = useProgress()
   const { pathname } = useLocation()
   // 总进度只算精选题（学习路线 365 道）；全量题库的题数只作为导航上的总量显示
@@ -27,6 +30,7 @@ export function Sidebar() {
   const solved = curated.filter((p) => data.problems[p.no]?.status === 'done').length
   const wrong = problems.filter((p) => data.problems[p.no]?.wrong)
   const due = wrong.filter((p) => isDue(data.problems[p.no])).length
+  const activeExams = books.filter((b) => b.finishedAt == null).length
   const streak = streakOf(data.daily)
   const pct = curated.length ? (solved / curated.length) * 100 : 0
 
@@ -72,7 +76,7 @@ export function Sidebar() {
       if (active) setInk({ y: active.offsetTop + (active.offsetHeight - 18) / 2, height: 18 })
     }, 60)
     return () => window.clearTimeout(timer)
-  }, [problems.length, tutorials.length, due])
+  }, [problems.length, tutorials.length, due, activeExams])
 
   return (
     <aside className="sidebar" style={{ '--sidebar-w': `${width}px` } as CSSProperties}>
@@ -123,6 +127,11 @@ export function Sidebar() {
             {to === '/review' && due > 0 ? (
               <span className="nav-item__count">
                 <Odometer value={due} />
+              </span>
+            ) : null}
+            {to === '/exam' && activeExams > 0 ? (
+              <span className="nav-item__count">
+                <Odometer value={activeExams} />
               </span>
             ) : null}
           </NavLink>
