@@ -1,7 +1,7 @@
-﻿import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { BarChart3, BookOpen, ClipboardCheck, Home, Library, RotateCcw } from 'lucide-react'
+import { BarChart3, BookOpen, ClipboardCheck, Home, Library, RotateCcw, Swords } from 'lucide-react'
 import { useData } from '../lib/data'
 import { useExams } from '../lib/exam-store'
 import { useProgress } from '../lib/progress'
@@ -14,6 +14,7 @@ import { streakOf } from './Heatmap'
 const NAV = [
   { to: '/', label: '今日', icon: Home, end: true },
   { to: '/problems', label: '题库', icon: Library },
+  { to: '/huawei', label: '华为真题', icon: Swords },
   { to: '/tutorials', label: '教程', icon: BookOpen },
   { to: '/review', label: '错题本', icon: RotateCcw },
   { to: '/exam', label: '测试', icon: ClipboardCheck },

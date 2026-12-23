@@ -26,6 +26,8 @@ import { TutorialReader } from './pages/TutorialReader'
 import { Review } from './pages/Review'
 import { Exam } from './pages/Exam'
 import { ExamRoom } from './pages/ExamRoom'
+import { HuaweiReal } from './pages/HuaweiReal'
+import { HuaweiProblem } from './pages/HuaweiProblem'
 import { Stats } from './pages/Stats'
 
 function Shell() {
@@ -34,7 +36,8 @@ function Shell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const fixed =
     /^\/problems\/[^/]+/.test(location.pathname) ||
-    /^\/exam\/[^/]+/.test(location.pathname)
+    /^\/exam\/[^/]+/.test(location.pathname) ||
+    /^\/huawei\/[^/]+/.test(location.pathname)
   // 侧边栏收起成图标条：个人偏好，存在 lc.ui.*，不影响学习进度
   const [sidebarIcon, setSidebarIcon] = useState(() => loadUiFlag('sidebar.icon'))
 
@@ -100,6 +103,7 @@ function Shell() {
       '/tutorials': '教程',
       '/review': '错题本',
       '/exam': '测试',
+      '/huawei': '华为真题',
       '/stats': '统计',
     }
     const base = Object.entries(titles).find(([path]) =>
@@ -145,6 +149,8 @@ function Shell() {
             <Route path="/review" element={<Review />} />
             <Route path="/exam" element={<Exam />} />
             <Route path="/exam/:id" element={<ExamRoom />} />
+            <Route path="/huawei" element={<HuaweiReal />} />
+            <Route path="/huawei/:id" element={<HuaweiProblem />} />
             <Route path="/stats" element={<Stats />} />
             <Route
               path="*"

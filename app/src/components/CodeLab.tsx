@@ -219,7 +219,7 @@ function escapeRegExp(text: string): string {
  * 浅色界面下选区就会被涂成深灰（字都看不见）。
  * 所以这里做成函数，主题切换时用 Compartment 重新配置。
  */
-const labTheme = (dark: boolean) =>
+export const labTheme = (dark: boolean) =>
   EditorView.theme(
   {
     '&': {
@@ -374,7 +374,7 @@ const labHighlight = HighlightStyle.define([
 ])
 
 /** 静态部分（语法高亮不随主题变，颜色都走 var(--syn-*)） */
-const labStaticTheme = [syntaxHighlighting(labHighlight)]
+export const labStaticTheme = [syntaxHighlighting(labHighlight)]
 
 /**
  * 搜索 / 跳行面板的中文文案。
@@ -382,7 +382,7 @@ const labStaticTheme = [syntaxHighlighting(labHighlight)]
  * 在全中文界面里突然冒出一块英文很扎眼；用 EditorState.phrases 覆盖即可，
  * 不需要引第三方本地化包。
  */
-const labPhrases = EditorState.phrases.of({
+export const labPhrases = EditorState.phrases.of({
   Find: '查找',
   Replace: '替换',
   next: '下一个',
