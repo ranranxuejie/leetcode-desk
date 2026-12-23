@@ -19,10 +19,12 @@ import {
 import { judgeAcmCase } from '../lib/acm'
 import {
   loadHuaweiCode,
-  markHuaweiSolved,
+  loadHuaweiMarks,
   saveHuaweiCode,
+  saveHuaweiMarks,
   useHuaweiData,
 } from '../lib/huawei-real'
+import type { HuaweiMarkKey, HuaweiMarks } from '../lib/huawei-real'
 import { Markdown } from '../lib/markdown'
 import { usePythonRunner } from '../lib/runner'
 import { useThemeState } from '../lib/theme'
@@ -44,6 +46,12 @@ const BASIC_SETUP: BasicSetupOptions = {
   closeBrackets: true,
   indentOnInput: true,
 }
+
+const MARK_ITEMS: { key: HuaweiMarkKey; label: string; hint: string }[] = [
+  { key: 'understood', label: '看懂了', hint: '题意和思路看懂了（点一下标记）' },
+  { key: 'ran', label: '跑通了', hint: '代码跑通了全部测试（全部通过会自动点亮，也可手动点）' },
+  { key: 'solo', label: '自主实现', hint: '不看答案，自己独立写出来了' },
+]
 
 /** 单条测试是否通过：期望输出为空时，要求实际输出也为空（例如「没有查询就输出空行」） */
 function casePassed(expected: string, run: CaseRun | undefined): boolean {
@@ -81,6 +89,11 @@ export function HuaweiProblem() {
   const [runError, setRunError] = useState<string | null>(null)
   const [showSolution, setShowSolution] = useState(false)
   const [copied, setCopied] = useState<string | null>(null)
+  const [marks, setMarks] = useState<HuaweiMarks>({
+    understood: false,
+    ran: false,
+    solo: false,
+  })
   const saveTimer = useRef<number | null>(null)
 
   // 切题：载入这道题上次写的代码（没有就是空白 —— 不提供任何模板）
@@ -91,6 +104,7 @@ export function HuaweiProblem() {
     setRunError(null)
     setShowSolution(false)
     setCopied(null)
+    setMarks(loadHuaweiMarks(problem.id))
     if (saveTimer.current) window.clearTimeout(saveTimer.current)
   }, [problem?.id])
 
@@ -126,7 +140,15 @@ export function HuaweiProblem() {
       const list = outcome.cases ?? []
       setResults(list)
       const allPass = problem.tests.every((t, i) => casePassed(t.stdout, list[i]))
-      if (allPass) markHuaweiSolved(problem.id)
+      if (allPass) {
+        // 全部测试通过 → 自动点亮「跑通了」（手动取消过也会被重新点亮，这是通过的事实）
+        setMarks((prev) => {
+          if (prev.ran) return prev
+          const next = { ...prev, ran: true }
+          saveHuaweiMarks(problem.id, next)
+          return next
+        })
+      }
     } catch (err) {
       setRunError((err as Error)?.message || String(err))
     } finally {
@@ -141,6 +163,18 @@ export function HuaweiProblem() {
     setResults(null)
     setRunError(null)
   }, [problem])
+
+  const toggleMark = useCallback(
+    (key: HuaweiMarkKey) => {
+      if (!problem) return
+      setMarks((prev) => {
+        const next = { ...prev, [key]: !prev[key] }
+        saveHuaweiMarks(problem.id, next)
+        return next
+      })
+    },
+    [problem],
+  )
 
   const copy = useCallback(async (text: string, key: string) => {
     try {
@@ -224,6 +258,28 @@ export function HuaweiProblem() {
                 {tag}
               </span>
             ))}
+          </div>
+
+          <div className="hw-markbar" role="group" aria-label="掌握程度标记">
+            <span className="hw-markbar__label">掌握程度</span>
+            {MARK_ITEMS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`hw-markbtn${marks[item.key] ? ' is-on' : ''}`}
+                aria-pressed={marks[item.key]}
+                onClick={() => toggleMark(item.key)}
+                title={item.hint}
+              >
+                {marks[item.key] ? (
+                  <Check size={13} />
+                ) : (
+                  <span className="hw-markbtn__dot" aria-hidden="true" />
+                )}
+                {item.label}
+              </button>
+            ))}
+            <span className="hw-markbar__hint">一场考试全部「自主实现」→ 列表里标「全部自主实现」并挪到最后</span>
           </div>
 
           <div className="hw-md">

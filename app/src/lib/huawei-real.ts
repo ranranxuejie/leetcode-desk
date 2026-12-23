@@ -127,3 +127,103 @@ export function markHuaweiSolved(id: string): void {
     // ignore
   }
 }
+
+// ---------------------------------------------------------------- 掌握度三连标记
+
+/**
+ * 一道题的三连标记：看懂了 → 跑通了 → 自主实现。
+ * 三个都可以手动点；「跑通了」在全部测试通过时会自动点亮（也可以手动取消）。
+ * 旧版本只有「样例全部通过」一个 solved 标记，读的时候当作「跑通了」。
+ */
+export interface HuaweiMarks {
+  understood: boolean
+  ran: boolean
+  solo: boolean
+}
+
+export type HuaweiMarkKey = keyof HuaweiMarks
+
+export const EMPTY_HUAWEI_MARKS: HuaweiMarks = {
+  understood: false,
+  ran: false,
+  solo: false,
+}
+
+const MARKS_PREFIX = 'lc.huawei.marks.'
+
+export function loadHuaweiMarks(id: string): HuaweiMarks {
+  try {
+    const raw = localStorage.getItem(MARKS_PREFIX + id)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<HuaweiMarks> | null
+      return {
+        understood: parsed?.understood === true,
+        ran: parsed?.ran === true,
+        solo: parsed?.solo === true,
+      }
+    }
+    // 老存档兼容：以前通过全部测试只写一个 solved 标记
+    if (localStorage.getItem('lc.huawei.solved.' + id) === '1') {
+      return { understood: false, ran: true, solo: false }
+    }
+    return { ...EMPTY_HUAWEI_MARKS }
+  } catch {
+    return { ...EMPTY_HUAWEI_MARKS }
+  }
+}
+
+export function saveHuaweiMarks(id: string, marks: HuaweiMarks): void {
+  try {
+    localStorage.setItem(MARKS_PREFIX + id, JSON.stringify(marks))
+    // 同步旧的 solved 标记，方便老逻辑/回滚还能认
+    if (marks.ran) localStorage.setItem('lc.huawei.solved.' + id, '1')
+    else localStorage.removeItem('lc.huawei.solved.' + id)
+  } catch {
+    // 配额满 / 隐私模式：静默忽略
+  }
+}
+
+export interface HuaweiMarkSummary {
+  understood: number
+  ran: number
+  solo: number
+  total: number
+  /** 整场考试的每一道题都点了「自主实现」 */
+  allSolo: boolean
+}
+
+export function summarizeHuaweiMarks(ids: string[]): HuaweiMarkSummary {
+  let understood = 0
+  let ran = 0
+  let solo = 0
+  for (const id of ids) {
+    const m = loadHuaweiMarks(id)
+    if (m.understood) understood += 1
+    if (m.ran) ran += 1
+    if (m.solo) solo += 1
+  }
+  const total = ids.length
+  return { understood, ran, solo, total, allSolo: total > 0 && solo === total }
+}
+
+// ---------------------------------------------------------------- 列表页滚动位置
+
+const HW_SCROLL_KEY = 'lc.huawei.list.scroll.v1'
+
+export function loadHuaweiScroll(): number {
+  try {
+    const raw = localStorage.getItem(HW_SCROLL_KEY)
+    const value = raw ? Number(raw) : 0
+    return Number.isFinite(value) && value > 0 ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+export function saveHuaweiScroll(top: number): void {
+  try {
+    localStorage.setItem(HW_SCROLL_KEY, String(Math.max(0, Math.round(top))))
+  } catch {
+    // ignore
+  }
+}

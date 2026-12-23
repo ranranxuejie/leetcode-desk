@@ -649,3 +649,131 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ---------------------------------------------------------------- 掌握程度三连标记 */
+
+.hw-markbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--bg-surface);
+}
+
+.hw-markbar__label {
+  margin-right: 2px;
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  letter-spacing: var(--ls-wide);
+}
+
+.hw-markbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px var(--sp-3);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.hw-markbtn:hover {
+  border-color: var(--border-default);
+  color: var(--text-1);
+}
+
+.hw-markbtn.is-on {
+  border-color: var(--success-line);
+  background: var(--success-wash);
+  color: var(--success-text);
+  font-weight: 600;
+}
+
+.hw-markbtn__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px dashed var(--border-default);
+}
+
+.hw-markbar__hint {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  color: var(--text-4);
+}
+
+.hw-card__marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.hw-mark-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--fs-2xs);
+  line-height: 1.7;
+  color: var(--text-4);
+}
+
+.hw-mark-chip.is-on {
+  border-color: var(--success-line);
+  background: var(--success-wash);
+  color: var(--success-text);
+}
+
+.hw-card--solo {
+  border-color: var(--success-line);
+}
+
+.hw-all-solo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px var(--sp-2);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--success-line);
+  background: var(--success-wash);
+  color: var(--success-text);
+  font-size: var(--fs-2xs);
+  line-height: 1.7;
+}
+
+.hw-exam__progress {
+  font-family: var(--font-data);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+.hw-exam--done .hw-exam__title {
+  color: var(--text-2);
+}
+
+.hw-exam-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-8) 0 var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px dashed var(--border-default);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}

@@ -74,6 +74,7 @@ const SUITE = String.raw`
   const panelFont = await import('/src/lib/panel-font.ts')
   const acm = await import('/src/lib/acm.ts')
   const examCore = await import('/src/lib/exam-core.ts')
+  const hw = await import('/src/lib/huawei-real.ts')
 
   const out = []
   const t = (name, fn) => {
@@ -415,6 +416,42 @@ const SUITE = String.raw`
     const reset = examCore.resetExamBook(book, 3000)
     const s2 = examCore.summarizeExam(reset)
     return s1.passed === 1 && s1.passRate === 33 && reset.elapsedSec === 0 && reset.finishedAt === null && Object.keys(reset.records).length === 0 && s2.passed === 0
+  })
+
+  // ---- 华为真题：三连标记 / 全部自主实现 ----
+  t('huawei marks：默认全 false，保存后读回一致', () => {
+    localStorage.removeItem('lc.huawei.marks.ut-1')
+    localStorage.removeItem('lc.huawei.solved.ut-1')
+    const a = hw.loadHuaweiMarks('ut-1')
+    hw.saveHuaweiMarks('ut-1', { understood: true, ran: true, solo: false })
+    const b = hw.loadHuaweiMarks('ut-1')
+    localStorage.removeItem('lc.huawei.marks.ut-1')
+    localStorage.removeItem('lc.huawei.solved.ut-1')
+    return a.understood === false && a.ran === false && a.solo === false && b.understood === true && b.ran === true && b.solo === false
+  })
+
+  t('huawei marks：旧 solved 标记迁移为「跑通了」', () => {
+    localStorage.removeItem('lc.huawei.marks.ut-2')
+    localStorage.setItem('lc.huawei.solved.ut-2', '1')
+    const m = hw.loadHuaweiMarks('ut-2')
+    localStorage.removeItem('lc.huawei.solved.ut-2')
+    return m.ran === true && m.understood === false && m.solo === false
+  })
+
+  t('huawei marks：整场全部自主实现才 allSolo', () => {
+    hw.saveHuaweiMarks('ut-a', { understood: true, ran: true, solo: true })
+    hw.saveHuaweiMarks('ut-b', { understood: true, ran: true, solo: false })
+    const one = hw.summarizeHuaweiMarks(['ut-a'])
+    const two = hw.summarizeHuaweiMarks(['ut-a', 'ut-b'])
+    localStorage.removeItem('lc.huawei.marks.ut-a')
+    localStorage.removeItem('lc.huawei.marks.ut-b')
+    localStorage.removeItem('lc.huawei.solved.ut-a')
+    localStorage.removeItem('lc.huawei.solved.ut-b')
+    return one.allSolo === true && two.allSolo === false && two.solo === 1 && two.understood === 2 && two.total === 2
+  })
+
+  t('huawei marks：空列表不算 allSolo', () => {
+    return hw.summarizeHuaweiMarks([]).allSolo === false
   })
 
   return JSON.stringify(out)
